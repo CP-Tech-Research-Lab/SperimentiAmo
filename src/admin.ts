@@ -1,0 +1,352 @@
+import { Hono } from 'hono';
+import { html } from 'hono/html';
+import { page, questionnaireForm } from './ui';
+import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDate, rateLimit, safeEqual, createSession, loadSession, destroySession, SIGN, origin,
+  expId, evalFilter, expMeta, syncCapacity, activeBookings, OPS, csvCell, Filter } from './lib';
+import { parseQuestionnaire, ParseError, itemsOf, Definition } from './qparse';
+
+const app = new Hono<{ Bindings: Env; Variables: any }>();
+const ap = (c: Ctx, title: string, body: any, o: any = {}) => page(c, title, body, { area: 'admin', ...o });
+const back = (c: Ctx, path: string, key: 'ok' | 'err', msg: string) => c.redirect(`${path}?${key}=${encodeURIComponent(msg)}`);
+
+const loginForm = (c: Ctx, error?: string) => page(c, 'Admin', html`<h1>Accesso amministratore</h1><form method="post" action="/admin/login" class="card">
+  <label>Password</label><input type="password" name="password" required autocomplete="current-password"><button>Accedi</button></form>`, { error });
+app.get('/login', c => loginForm(c));
+app.post('/login', async c => {
+  if (!(await rateLimit(c, 'admin'))) return loginForm(c, 'Troppi tentativi. Riprova tra 15 minuti.');
+  const f = await c.req.parseBody();
+  if (!c.env.ADMIN_PASSWORD || !(await safeEqual(String(f.password || ''), c.env.ADMIN_PASSWORD))) return loginForm(c, 'Password non corretta.');
+  await run(c, "DELETE FROM login_attempts WHERE key='admin'");
+  await createSession(c, 'admin', null);
+  return c.redirect('/admin');
+});
+app.use('*', async (c, next) => { if (!(await loadSession(c as any, 'admin'))) return c.redirect('/admin/login'); await next(); });
+app.post('/logout', async c => { await destroySession(c, 'admin'); return c.redirect('/admin/login'); });
+
+/** Queue the same email for many participants in few database round-trips. */
+async function mailMany(c: Ctx, pids: number[], subject: string, body: string) {
+  const payload = JSON.stringify({ subject, body: body + SIGN }), t = now();
+  for (let i = 0; i < pids.length; i += 80)
+    await c.env.DB.batch(pids.slice(i, i + 80).map(p => c.env.DB.prepare("INSERT INTO mail_jobs(kind,participant_id,payload,created_at) VALUES('mail',?,?,?)").bind(p, payload, t)));
+}
+
+// ---------- dashboard ----------
+app.get('/', async c => {
+  const s = await one(c, `SELECT (SELECT COUNT(*) FROM participants WHERE status='active') p, (SELECT COUNT(*) FROM participants WHERE status='active' AND email_verified=1) v,
+    (SELECT COUNT(*) FROM participants WHERE status='active' AND in_person=1) ip, (SELECT COUNT(*) FROM responses) r, (SELECT COUNT(*) FROM experiments WHERE status='open') eo,
+    (SELECT COUNT(*) FROM mail_jobs WHERE status IN ('pending','leased')) mq, (SELECT COUNT(*) FROM mail_jobs WHERE status='failed') mf,
+    (SELECT value FROM settings WHERE key='agent_last_seen') seen, (SELECT value FROM settings WHERE key='privacy_text') privacy`);
+  const age = s.seen ? now() - +s.seen : null;
+  return ap(c, 'Riepilogo', html`<h1>Riepilogo</h1><div class="grid">
+    <div class="card"><h3>Partecipanti</h3><p><b>${s.p}</b> iscritti<br>${s.v} con email confermata<br>${s.ip} disponibili in presenza</p></div>
+    <div class="card"><h3>Attività</h3><p><b>${s.r}</b> questionari compilati<br>${s.eo} esperimenti aperti</p></div>
+    <div class="card"><h3>Invio email</h3><p>${age === null ? html`<span class="tag closed">Agente mai collegato</span>` : age < 300 ? html`<span class="tag open">Agente collegato</span>` : html`<span class="tag warn">Agente non collegato da ${Math.round(age / 60)} min</span>`}<br>
+      <b>${s.mq}</b> email in coda${s.mf ? html`<br>${s.mf} non inviabili` : ''}</p><p class="mute">Le email restano in coda finché il server dell'Università non torna collegato.</p></div></div>
+  <form method="post" action="/admin/privacy" class="card"><h2>Testo dell'informativa privacy</h2><p class="mute">Mostrato ai partecipanti all'iscrizione.</p>
+    <textarea name="text">${s.privacy || ''}</textarea><button>Salva</button></form>`);
+});
+app.post('/privacy', async c => { await run(c, "INSERT OR REPLACE INTO settings(key,value) VALUES('privacy_text',?)", String((await c.req.parseBody()).text || '').slice(0, 50000)); return back(c, '/admin', 'ok', 'Informativa salvata.'); });
+
+// ---------- experiments ----------
+const statusTag = (e: any) => e.status === 'open' ? html`<span class="tag open">Aperto</span>` : e.status === 'closed' ? html`<span class="tag closed">Chiuso${e.closed_reason === 'auto' ? ' (posti esauriti)' : ''}</span>` : html`<span class="tag">Bozza</span>`;
+const expForm = (e: any, action: string) => html`<form method="post" action="${action}" enctype="multipart/form-data" class="card">
+  <label>Titolo</label><input type="text" name="title" required maxlength="200" value="${e.title || ''}">
+  <label>Descrizione</label><textarea name="description" maxlength="10000">${e.description || ''}</textarea>
+  <label>Immagine (JPG, PNG o WebP, max 1,5 MB)${e.image_type ? ' – lascia vuoto per tenere quella attuale' : ''}</label><input type="file" name="image" accept="image/jpeg,image/png,image/webp">
+  <div class="row"><div><label>Modalità</label><select name="mode"><option value="in_person" ${e.mode !== 'online' ? 'selected' : ''}>In presenza</option><option value="online" ${e.mode === 'online' ? 'selected' : ''}>Online</option></select></div>
+  <div><label>Durata circa (minuti)</label><input type="number" name="duration_min" min="1" max="600" required value="${e.duration_min || 60}"></div>
+  <div><label>Numero massimo di partecipanti</label><input type="number" name="max_participants" min="1" value="${e.max_participants ?? ''}" placeholder="vuoto = senza limite"></div></div>
+  <label>Luogo (in presenza)</label><input type="text" name="location" maxlength="300" value="${e.location || ''}">
+  <label>Link (online) – <code>{ID}</code> viene sostituito dal codice del partecipante</label><input type="url" name="online_url" maxlength="500" value="${e.online_url || ''}">
+  <label>Contatto dello sperimentatore (visibile ai partecipanti)</label><input type="text" name="contact" maxlength="200" value="${e.contact || ''}">
+  <label>Chi può vederlo</label><select name="audience"><option value="invited" ${e.audience !== 'open' ? 'selected' : ''}>Solo i partecipanti invitati</option><option value="open" ${e.audience === 'open' ? 'selected' : ''}>Tutti gli iscritti</option></select>
+  <button>Salva</button></form>`;
+async function readExp(c: Ctx) {
+  const f = await c.req.parseBody();
+  const v: any = { title: String(f.title || '').trim().slice(0, 200), description: String(f.description || '').slice(0, 10000), mode: f.mode === 'online' ? 'online' : 'in_person',
+    duration_min: Math.min(600, Math.max(1, parseInt(f.duration_min as string) || 60)), max_participants: f.max_participants ? Math.max(1, parseInt(f.max_participants as string)) : null,
+    location: String(f.location || '').slice(0, 300), online_url: /^https?:\/\//.test(String(f.online_url || '')) ? String(f.online_url).slice(0, 500) : '',
+    contact: String(f.contact || '').slice(0, 200), audience: f.audience === 'open' ? 'open' : 'invited' };
+  const img = f.image as any;
+  if (img && typeof img === 'object' && img.size > 0) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(img.type) || img.size > 1500000) return { error: 'Immagine non valida: serve JPG, PNG o WebP sotto 1,5 MB.' };
+    v.image = await img.arrayBuffer(); v.image_type = img.type;
+  }
+  return v.title ? { v } : { error: 'Il titolo è obbligatorio.' };
+}
+app.get('/experiments', async c => {
+  const es = await all(c, "SELECT e.id,e.title,e.mode,e.status,e.closed_reason,e.max_participants,(SELECT COUNT(*) FROM bookings b WHERE b.experiment_id=e.id AND b.status!='cancelled') n FROM experiments e ORDER BY e.id DESC");
+  return ap(c, 'Esperimenti', html`<h1>Esperimenti</h1><a class="btn" href="/admin/experiments/new">Nuovo esperimento</a>
+  <div class="tablewrap" style="margin-top:1rem"><table><tr><th>Titolo</th><th>Modalità</th><th>Stato</th><th>Partecipanti</th></tr>
+  ${es.map(e => html`<tr><td><a href="/admin/experiments/${e.id}">${e.title}</a></td><td>${e.mode === 'online' ? 'Online' : 'In presenza'}</td><td>${statusTag(e)}</td><td>${e.n}${e.max_participants ? ' / ' + e.max_participants : ''}</td></tr>`)}</table></div>`);
+});
+app.get('/experiments/new', c => ap(c, 'Nuovo esperimento', html`<h1>Nuovo esperimento</h1><p class="mute">Dopo il salvataggio potrai scegliere questionari, criteri e orari, e poi aprirlo.</p>${expForm({}, '/admin/experiments')}`));
+app.post('/experiments', async c => {
+  const r = await readExp(c);
+  if (r.error) return back(c, '/admin/experiments/new', 'err', r.error);
+  const v = r.v;
+  const res = await run(c, 'INSERT INTO experiments(title,description,mode,duration_min,max_participants,location,online_url,contact,audience,image,image_type,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+    v.title, v.description, v.mode, v.duration_min, v.max_participants, v.location, v.online_url, v.contact, v.audience, v.image ?? null, v.image_type ?? null, now());
+  return back(c, `/admin/experiments/${res.meta.last_row_id}`, 'ok', 'Esperimento creato come bozza.');
+});
+
+/** Evaluate every participant against the experiment's criteria. */
+async function matching(c: Ctx, e: any) {
+  const m = await expMeta(c, e);
+  const qids = [...new Set([...m.required, ...m.filter.conds.map(x => x.qid)])];
+  const ps = await all(c, "SELECT id,in_person,email_verified,notify FROM participants WHERE status='active'");
+  const latest = new Map<number, Map<number, any>>();
+  if (qids.length) {
+    const ph = qids.map(() => '?').join(',');
+    for (const r of await all(c, `SELECT r.participant_id p, r.questionnaire_id q, r.scores FROM responses r JOIN (SELECT MAX(id) m FROM responses WHERE questionnaire_id IN (${ph}) GROUP BY participant_id, questionnaire_id) x ON r.id=x.m`, ...qids)) {
+      if (!latest.has(r.p)) latest.set(r.p, new Map());
+      latest.get(r.p)!.set(r.q, { scores: JSON.parse(r.scores) });
+    }
+  }
+  const eligible: any[] = [], potential: any[] = [];
+  for (const p of ps) { const ev = evalFilter(m.filter, m.inPerson, p, latest.get(p.id) || new Map(), m.required); if (ev.eligible) eligible.push(p); else if (ev.pass) potential.push(p); }
+  return { eligible, potential, total: ps.length };
+}
+
+app.get('/experiments/:id/image', async c => {
+  const e = await one(c, 'SELECT image, image_type FROM experiments WHERE id=?', +c.req.param('id'));
+  return e?.image ? new Response(new Uint8Array(e.image as any), { headers: { 'Content-Type': e.image_type } }) : c.notFound();
+});
+app.get('/experiments/:id', async c => {
+  const id = +c.req.param('id'), e = await one(c, 'SELECT * FROM experiments WHERE id=?', id);
+  if (!e) return c.redirect('/admin/experiments');
+  const m = await expMeta(c, e), base = `/admin/experiments/${id}`;
+  const qs = await all(c, 'SELECT q.id,q.title,q.active,v.definition FROM questionnaires q JOIN questionnaire_versions v ON v.questionnaire_id=q.id AND v.version=q.version ORDER BY q.title');
+  const scoreOpts = qs.flatMap(q => (JSON.parse(q.definition) as Definition).scores.map(s => ({ v: `${q.id}|${s.name}`, label: `${q.title} – ${s.name}` })));
+  const mt = await matching(c, e);
+  const invited = (await one(c, 'SELECT COUNT(*) n FROM invitations WHERE experiment_id=?', id))!.n;
+  const slots = await all(c, "SELECT s.*, (SELECT COUNT(*) FROM bookings b WHERE b.slot_id=s.id AND b.status!='cancelled') taken FROM slots s WHERE s.experiment_id=? ORDER BY s.start", id);
+  const bs = await all(c, 'SELECT b.*, s.start FROM bookings b LEFT JOIN slots s ON s.id=b.slot_id WHERE b.experiment_id=? ORDER BY COALESCE(s.start, b.created_at)', id);
+  const n = bs.filter(b => b.status !== 'cancelled').length;
+  const conds = [...m.filter.conds, ...Array(4).fill(null)].slice(0, Math.max(4, m.filter.conds.length + 1));
+  const stBtn = (st: string, label: string, cls = '') => html`<form method="post" action="${base}/status"><input type="hidden" name="status" value="${st}"><button class="${cls}">${label}</button></form>`;
+  const bLabel: any = { booked: 'Prenotato', done: 'Completato', noshow: 'Assente', cancelled: 'Annullato' };
+  return ap(c, e.title, html`<h1>${e.title}</h1>
+  <div class="card"><p>${statusTag(e)} <b>${n}</b>${e.max_participants ? ' / ' + e.max_participants : ''} partecipanti${e.max_participants ? '' : ' (senza limite)'}</p>
+    <div class="row">${e.status === 'open' ? stBtn('closed', 'Chiudi ora', 'danger') : stBtn('open', e.status === 'draft' ? 'Apri l\'esperimento' : 'Riapri')}
+    <a class="btn sec" href="${base}/export.csv">Scarica dati (CSV)</a>
+    ${n === 0 ? html`<form method="post" action="${base}/delete"><button class="sec">Elimina</button></form>` : ''}</div>
+    <p class="mute">Si chiude da solo quando raggiunge il numero massimo; se qualcuno annulla, si riapre.</p></div>
+
+  <details ${e.status === 'draft' ? 'open' : ''}><summary>Dettagli</summary>${e.image_type ? html`<img src="${base}/image" alt="" style="max-width:240px;border-radius:8px">` : ''}${expForm(e, base)}</details>
+
+  <h2>Questionari e criteri</h2>
+  <form method="post" action="${base}/criteria" class="card"><label>Questionari da compilare prima di partecipare</label>
+    ${qs.length ? qs.map(q => html`<label class="inline"><input type="checkbox" name="req" value="${q.id}" ${m.required.includes(q.id) ? 'checked' : ''}> ${q.title}${q.active ? '' : ' (non attivo)'}</label>`) : html`<p class="mute">Nessun questionario caricato.</p>`}
+    <label>Criteri sui punteggi (devono valere tutti)</label>
+    ${conds.map(cd => html`<div class="row"><select name="c_score"><option value="">—</option>${scoreOpts.map(o => html`<option value="${o.v}" ${cd && `${cd.qid}|${cd.score}` === o.v ? 'selected' : ''}>${o.label}</option>`)}</select>
+      <select name="c_op" style="flex:0 0 5rem">${Object.keys(OPS).map(o => html`<option ${cd?.op === o ? 'selected' : ''}>${o}</option>`)}</select>
+      <input type="number" step="any" name="c_value" value="${cd?.value ?? ''}" style="flex:0 0 7rem"></div>`)}
+    <p class="mute">${e.mode === 'in_person' ? 'Essendo in presenza, vengono considerati solo gli iscritti disponibili in presenza. ' : ''}Vale sempre l'ultima compilazione di ogni questionario.</p><button>Salva criteri</button></form>
+
+  <h2>Inviti</h2>
+  <form method="post" action="${base}/invite" class="card"><p>Su ${mt.total} iscritti: <b>${mt.eligible.length}</b> rispettano già tutti i criteri; <b>${mt.potential.length}</b> devono ancora compilare qualche questionario richiesto. Già invitati: ${invited}.</p>
+    <label class="inline"><input type="checkbox" name="include_missing" value="1"> Invita anche chi deve ancora compilare i questionari richiesti</label>
+    <label>Quanti invitare (scelti a caso; vuoto = tutti)</label><input type="number" name="n" min="1" style="max-width:10rem">
+    <p class="mute">Riceve l'email solo chi ha confermato l'indirizzo, accetta gli inviti e non è già stato invitato. L'email è generica e non cita l'esperimento.</p>
+    <button ${e.status === 'open' ? '' : 'disabled'}>Invia inviti</button>${e.status === 'open' ? '' : html` <span class="mute">Apri prima l'esperimento.</span>`}</form>
+
+  ${e.mode === 'in_person' ? html`<h2>Orari</h2>
+  <form method="post" action="${base}/slots" class="card"><p class="mute">Indica quando sei disponibile: la fascia viene divisa in turni da ${e.duration_min} minuti.</p>
+    <div class="row"><div><label>Giorno</label><input type="date" name="date" required></div><div><label>Dalle</label><input type="time" name="from" required></div><div><label>Alle</label><input type="time" name="to" required></div>
+    <div><label>Pausa tra i turni (min)</label><input type="number" name="gap" min="0" max="240" value="0"></div></div><button>Aggiungi turni</button></form>
+  ${slots.length ? html`<div class="tablewrap"><table><tr><th>Turno</th><th>Stato</th><th></th></tr>${slots.map(s => html`<tr><td>${fmtSlot(s.start)} – ${s.end.slice(11)}</td>
+    <td>${s.taken ? html`<span class="tag warn">Prenotato</span>` : s.start <= nowRome() ? html`<span class="tag">Passato</span>` : html`<span class="tag open">Libero</span>`}</td>
+    <td>${s.taken ? '' : html`<form method="post" action="/admin/slots/${s.id}/delete"><button class="small sec">Elimina</button></form>`}</td></tr>`)}</table></div>` : ''}` : ''}
+
+  <h2>Partecipanti</h2>
+  ${bs.length ? html`<div class="tablewrap"><table><tr><th>Codice</th><th>Turno</th><th>Stato</th><th>Segna come</th></tr>${await Promise.all(bs.map(async b => html`<tr>
+    <td><span class="idcode" style="font-size:1rem">${await expId(c.env, id, b.participant_id)}</span></td><td>${b.start ? fmtSlot(b.start) : '—'}</td><td>${bLabel[b.status]}</td>
+    <td>${b.status === 'cancelled' ? '' : html`<form method="post" action="/admin/bookings/${b.id}/status" class="row">${['done', 'noshow', 'booked', 'cancelled'].filter(s => s !== b.status).map(s => html`<button class="small sec" name="status" value="${s}">${bLabel[s]}</button>`)}</form>`}</td></tr>`))}</table></div>`
+    : html`<p class="mute">Ancora nessuna prenotazione.</p>`}
+  <p class="mute">Il codice è diverso in ogni esperimento: il partecipante lo comunica all'arrivo, senza dire il nome.</p>`);
+});
+app.post('/experiments/:id', async c => {
+  const id = +c.req.param('id'), r = await readExp(c);
+  if (r.error) return back(c, `/admin/experiments/${id}`, 'err', r.error);
+  const v = r.v;
+  await run(c, 'UPDATE experiments SET title=?,description=?,mode=?,duration_min=?,max_participants=?,location=?,online_url=?,contact=?,audience=? WHERE id=?', v.title, v.description, v.mode, v.duration_min, v.max_participants, v.location, v.online_url, v.contact, v.audience, id);
+  if (v.image) await run(c, 'UPDATE experiments SET image=?, image_type=? WHERE id=?', v.image, v.image_type, id);
+  await syncCapacity(c, id);
+  return back(c, `/admin/experiments/${id}`, 'ok', 'Salvato.');
+});
+app.post('/experiments/:id/criteria', async c => {
+  const id = +c.req.param('id'), fd = await c.req.formData();
+  const req = fd.getAll('req').map(Number).filter(Boolean), sc = fd.getAll('c_score').map(String), op = fd.getAll('c_op').map(String), val = fd.getAll('c_value').map(String);
+  const filter: Filter = { conds: [] };
+  sc.forEach((s, i) => { const [qid, score] = s.split('|'); if (qid && score && OPS[op[i]] && val[i] !== '' && isFinite(+val[i])) filter.conds.push({ qid: +qid, score, op: op[i], value: +val[i] }); });
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM experiment_questionnaires WHERE experiment_id=?').bind(id),
+    ...req.map(q => c.env.DB.prepare('INSERT INTO experiment_questionnaires(experiment_id,questionnaire_id) VALUES(?,?)').bind(id, q)),
+    c.env.DB.prepare('UPDATE experiments SET filter=? WHERE id=?').bind(JSON.stringify(filter), id)]);
+  return back(c, `/admin/experiments/${id}`, 'ok', 'Criteri salvati.');
+});
+app.post('/experiments/:id/status', async c => {
+  const id = +c.req.param('id'), st = (await c.req.parseBody()).status;
+  if (st === 'open') { await run(c, "UPDATE experiments SET status='open', closed_reason=NULL WHERE id=?", id); await syncCapacity(c, id); }
+  else if (st === 'closed') await run(c, "UPDATE experiments SET status='closed', closed_reason='manual' WHERE id=?", id);
+  return back(c, `/admin/experiments/${id}`, 'ok', 'Stato aggiornato.');
+});
+app.post('/experiments/:id/delete', async c => {
+  const id = +c.req.param('id');
+  if (await activeBookings(c, id)) return back(c, `/admin/experiments/${id}`, 'err', 'Ci sono prenotazioni: non si può eliminare.');
+  await c.env.DB.batch(['bookings', 'slots', 'invitations', 'experiment_questionnaires'].map(t => c.env.DB.prepare(`DELETE FROM ${t} WHERE experiment_id=?`).bind(id)).concat([c.env.DB.prepare('DELETE FROM experiments WHERE id=?').bind(id)]));
+  return back(c, '/admin/experiments', 'ok', 'Esperimento eliminato.');
+});
+app.post('/experiments/:id/slots', async c => {
+  const id = +c.req.param('id'), f = await c.req.parseBody(), e = await one(c, 'SELECT duration_min FROM experiments WHERE id=?', id);
+  const toMin = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5), hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  if (!e || !/^\d{4}-\d\d-\d\d$/.test(f.date as string) || !/^\d\d:\d\d$/.test(f.from as string) || !/^\d\d:\d\d$/.test(f.to as string)) return back(c, `/admin/experiments/${id}`, 'err', 'Giorno o orari non validi.');
+  const gap = Math.max(0, parseInt(f.gap as string) || 0), end = toMin(f.to as string), st: any[] = [];
+  for (let t = toMin(f.from as string); t + e.duration_min <= end; t += e.duration_min + gap)
+    st.push(c.env.DB.prepare('INSERT OR IGNORE INTO slots(experiment_id,start,end) VALUES(?,?,?)').bind(id, `${f.date}T${hhmm(t)}`, `${f.date}T${hhmm(t + e.duration_min)}`));
+  if (!st.length) return back(c, `/admin/experiments/${id}`, 'err', 'La fascia è più corta della durata dell\'esperimento.');
+  await c.env.DB.batch(st);
+  return back(c, `/admin/experiments/${id}`, 'ok', `${st.length} turni aggiunti.`);
+});
+app.post('/slots/:id/delete', async c => {
+  const s = await one(c, 'SELECT * FROM slots WHERE id=?', +c.req.param('id'));
+  if (!s) return c.redirect('/admin/experiments');
+  if (await one(c, "SELECT 1 FROM bookings WHERE slot_id=? AND status!='cancelled'", s.id)) return back(c, `/admin/experiments/${s.experiment_id}`, 'err', 'Turno già prenotato.');
+  await run(c, 'DELETE FROM slots WHERE id=?', s.id);
+  return back(c, `/admin/experiments/${s.experiment_id}`, 'ok', 'Turno eliminato.');
+});
+app.post('/experiments/:id/invite', async c => {
+  const id = +c.req.param('id'), f = await c.req.parseBody(), e = await one(c, 'SELECT * FROM experiments WHERE id=?', id);
+  if (!e || e.status !== 'open') return back(c, `/admin/experiments/${id}`, 'err', 'Apri prima l\'esperimento.');
+  const mt = await matching(c, e);
+  const skip = new Set((await all(c, "SELECT participant_id p FROM invitations WHERE experiment_id=?1 UNION SELECT participant_id FROM bookings WHERE experiment_id=?1 AND status!='cancelled'", id)).map(r => r.p));
+  let pool = [...mt.eligible, ...(f.include_missing ? mt.potential : [])].filter(p => p.email_verified && p.notify && !skip.has(p.id)).map(p => p.id as number);
+  for (let i = pool.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const n = parseInt(f.n as string); if (n > 0) pool = pool.slice(0, n);
+  if (!pool.length) return back(c, `/admin/experiments/${id}`, 'err', 'Nessun nuovo partecipante da invitare.');
+  const t = now();
+  for (let i = 0; i < pool.length; i += 80) await c.env.DB.batch(pool.slice(i, i + 80).map(p => c.env.DB.prepare('INSERT OR IGNORE INTO invitations(experiment_id,participant_id,created_at) VALUES(?,?,?)').bind(id, p, t)));
+  await mailMany(c, pool, 'SperimentiAmo – c\'è un nuovo esperimento per te', `Ciao,\n\nc'è un nuovo esperimento a cui puoi partecipare. Accedi con il tuo codice personale per vedere i dettagli e prenotarti:\n${origin(c)}/experiments\n\nI posti possono essere limitati.`);
+  return back(c, `/admin/experiments/${id}`, 'ok', `${pool.length} inviti messi in coda.`);
+});
+app.post('/bookings/:id/status', async c => {
+  const b = await one(c, 'SELECT * FROM bookings WHERE id=?', +c.req.param('id')), st = String((await c.req.parseBody()).status);
+  if (!b || !['booked', 'done', 'noshow', 'cancelled'].includes(st)) return c.redirect('/admin/experiments');
+  await run(c, 'UPDATE bookings SET status=? WHERE id=?', st, b.id);
+  await syncCapacity(c, b.experiment_id);
+  return back(c, `/admin/experiments/${b.experiment_id}`, 'ok', 'Aggiornato.');
+});
+app.get('/experiments/:id/export.csv', async c => {
+  const id = +c.req.param('id'), e = await one(c, 'SELECT * FROM experiments WHERE id=?', id);
+  if (!e) return c.notFound();
+  const m = await expMeta(c, e), qids = [...new Set([...m.required, ...m.filter.conds.map(x => x.qid)])];
+  const defs = qids.length ? await all(c, `SELECT q.id, v.definition FROM questionnaires q JOIN questionnaire_versions v ON v.questionnaire_id=q.id AND v.version=q.version WHERE q.id IN (${qids.map(() => '?').join(',')})`, ...qids) : [];
+  const bs = await all(c, "SELECT b.*, s.start FROM bookings b LEFT JOIN slots s ON s.id=b.slot_id WHERE b.experiment_id=? AND b.status!='cancelled' ORDER BY b.id", id);
+  const resp = new Map<string, any>();
+  if (qids.length && bs.length) for (const r of await all(c, `SELECT r.* FROM responses r JOIN (SELECT MAX(id) m FROM responses WHERE questionnaire_id IN (${qids.map(() => '?').join(',')})
+      AND participant_id IN (SELECT participant_id FROM bookings WHERE experiment_id=? AND status!='cancelled') GROUP BY participant_id, questionnaire_id) x ON r.id=x.m`, ...qids, id)) resp.set(`${r.participant_id}:${r.questionnaire_id}`, r);
+  const head = ['id', 'stato', 'turno'], cols: ((b: any) => any)[] = [];
+  for (const d of defs) {
+    const def = JSON.parse(d.definition) as Definition, get = (b: any) => resp.get(`${b.participant_id}:${d.id}`);
+    head.push(`${def.slug}_data`, `${def.slug}_versione`); cols.push(b => get(b) ? new Date(get(b).created_at * 1000).toISOString().slice(0, 10) : '', b => get(b)?.version);
+    for (const s of def.scores) { head.push(`${def.slug}_${s.name}`); cols.push(b => get(b) ? JSON.parse(get(b).scores)[s.name] : ''); }
+    for (const it of itemsOf(def)) { head.push(`${def.slug}_i${it.id}`); cols.push(b => get(b) ? JSON.parse(get(b).answers)[it.id] : ''); }
+  }
+  const lines = [head.map(csvCell).join(',')];
+  for (const b of bs) lines.push([await expId(c.env, id, b.participant_id), b.status, b.start || '', ...cols.map(f => f(b))].map(csvCell).join(','));
+  return new Response('\ufeff' + lines.join('\r\n') + '\r\n', { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="esperimento-${id}.csv"` } });
+});
+
+// ---------- questionnaires ----------
+const FORMAT_HELP = `---
+slug: esempio
+title: Questionario di esempio
+description: Breve descrizione (facoltativa)
+---
+Istruzioni mostrate in cima al questionario.
+
+@scale freq
+0 = Mai
+1 = Qualche volta
+2 = Spesso
+
+@section Prima parte
+1. [freq] Domanda su scala
+2. [freq reverse] Domanda con punteggio invertito
+3. [number 0-24] Quante ore dormi?
+4. [time] A che ora vai a letto?
+5. [choice] Scelta singola
+   - 0 = No
+   - 1 = Sì
+6. [multi optional] Scelta multipla, facoltativa
+   - a = Opzione A
+   - b = Opzione B
+7. [text optional] Risposta libera
+
+@score totale = sum(1-3, 5)
+@score media = mean(1, 2)`;
+app.get('/questionnaires', async c => {
+  const qs = await all(c, 'SELECT q.*, (SELECT COUNT(*) FROM responses r WHERE r.questionnaire_id=q.id) n FROM questionnaires q ORDER BY q.title');
+  return ap(c, 'Questionari', html`<h1>Questionari</h1>
+  <div class="tablewrap"><table><tr><th>Titolo</th><th>Versione</th><th>Stato</th><th>Compilazioni</th></tr>${qs.map(q => html`<tr><td><a href="/admin/questionnaires/${q.id}">${q.title}</a></td><td>${q.version}</td>
+    <td>${q.active ? html`<span class="tag open">Attivo</span>` : html`<span class="tag">Non attivo</span>`}</td><td>${q.n}</td></tr>`)}</table></div>
+  <form method="post" action="/admin/questionnaires" enctype="multipart/form-data" class="card"><h2>Nuovo questionario</h2>
+    <label>Carica un file .md</label><input type="file" name="file" accept=".md,.txt,text/markdown,text/plain">
+    <label>oppure incolla il testo</label><textarea name="source" class="code" style="min-height:10rem"></textarea>
+    <button>Carica</button><p class="mute">Viene creato come non attivo: controlla l'anteprima e poi attivalo.</p></form>
+  <details class="card"><summary>Formato del file</summary><pre>${FORMAT_HELP}</pre>
+    <p class="mute">Gli intervalli nei punteggi (es. 1-3) seguono l'ordine degli item nel file. "reverse" inverte il valore sulla scala.</p></details>`);
+});
+async function srcOf(c: Ctx) { const f = await c.req.parseBody(); const file = f.file as any; return (file && typeof file === 'object' && file.size > 0 ? await file.text() : String(f.source || '')).slice(0, 200000); }
+app.post('/questionnaires', async c => {
+  let def: Definition; const src = await srcOf(c);
+  try { def = parseQuestionnaire(src); } catch (e) { if (e instanceof ParseError) return back(c, '/admin/questionnaires', 'err', e.message); throw e; }
+  if (await one(c, 'SELECT 1 FROM questionnaires WHERE slug=?', def.slug)) return back(c, '/admin/questionnaires', 'err', `Esiste già un questionario con slug "${def.slug}": modificalo dalla sua pagina.`);
+  const r = await run(c, 'INSERT INTO questionnaires(slug,title,created_at) VALUES(?,?,?)', def.slug, def.title, now());
+  await run(c, 'INSERT INTO questionnaire_versions(questionnaire_id,version,definition,source,created_at) VALUES(?,1,?,?,?)', r.meta.last_row_id, JSON.stringify(def), src, now());
+  return back(c, `/admin/questionnaires/${r.meta.last_row_id}`, 'ok', 'Questionario caricato. Controlla l\'anteprima e attivalo.');
+});
+app.get('/questionnaires/:id', async c => {
+  const q = await one(c, 'SELECT q.*, v.definition, v.source FROM questionnaires q JOIN questionnaire_versions v ON v.questionnaire_id=q.id AND v.version=q.version WHERE q.id=?', +c.req.param('id'));
+  if (!q) return c.redirect('/admin/questionnaires');
+  const def = JSON.parse(q.definition) as Definition, base = `/admin/questionnaires/${q.id}`;
+  return ap(c, q.title, html`<h1>${q.title}</h1>
+  <div class="card"><p>${q.active ? html`<span class="tag open">Attivo</span>` : html`<span class="tag">Non attivo</span>`} Versione ${q.version} · slug <code>${q.slug}</code> · creato il ${fmtDate(q.created_at)}</p>
+    <p>Punteggi: ${def.scores.length ? def.scores.map(s => html`<span class="tag">${s.name} = ${s.fn}(${s.items.length} item)</span>`) : html`<span class="mute">nessuno</span>`}</p>
+    <form method="post" action="${base}/active"><button class="${q.active ? 'sec' : ''}">${q.active ? 'Disattiva' : 'Attiva (visibile ai partecipanti)'}</button></form></div>
+  <h2>Anteprima</h2>${questionnaireForm(def, null)}
+  <h2>Modifica</h2><form method="post" action="${base}" class="card"><p class="mute">Salvando si crea una nuova versione. Le risposte già date restano legate alla versione con cui sono state compilate.</p>
+    <textarea name="source" class="code">${q.source}</textarea><button>Salva nuova versione</button></form>`);
+});
+app.post('/questionnaires/:id', async c => {
+  const id = +c.req.param('id'), q = await one(c, 'SELECT * FROM questionnaires WHERE id=?', id); let def: Definition; const src = await srcOf(c);
+  if (!q) return c.redirect('/admin/questionnaires');
+  try { def = parseQuestionnaire(src); } catch (e) { if (e instanceof ParseError) return back(c, `/admin/questionnaires/${id}`, 'err', e.message); throw e; }
+  if (def.slug !== q.slug) return back(c, `/admin/questionnaires/${id}`, 'err', `Lo slug non può cambiare (deve restare "${q.slug}").`);
+  await c.env.DB.batch([c.env.DB.prepare('INSERT INTO questionnaire_versions(questionnaire_id,version,definition,source,created_at) VALUES(?,?,?,?,?)').bind(id, q.version + 1, JSON.stringify(def), src, now()),
+    c.env.DB.prepare('UPDATE questionnaires SET version=version+1, title=? WHERE id=?').bind(def.title, id)]);
+  return back(c, `/admin/questionnaires/${id}`, 'ok', `Salvata la versione ${q.version + 1}.`);
+});
+app.post('/questionnaires/:id/active', async c => { const id = +c.req.param('id'); await run(c, 'UPDATE questionnaires SET active=1-active WHERE id=?', id); return back(c, `/admin/questionnaires/${id}`, 'ok', 'Stato aggiornato.'); });
+
+// ---------- broadcast ----------
+app.get('/broadcast', async c => {
+  const es = await all(c, 'SELECT id,title FROM experiments ORDER BY id DESC');
+  return ap(c, 'Email', html`<h1>Email a più partecipanti</h1><form method="post" action="/admin/broadcast" class="card">
+    <label>Destinatari</label><select name="target"><option value="all">Tutti gli iscritti</option><option value="in_person">Solo chi è disponibile in presenza</option>
+      ${es.map(e => html`<option value="exp:${e.id}">Prenotati a: ${e.title}</option>`)}</select>
+    <label>Oggetto</label><input type="text" name="subject" required maxlength="150">
+    <label>Testo</label><textarea name="body" required maxlength="5000"></textarea>
+    <p class="mute">Le email passano da caselle esterne (es. Gmail): non scrivere nulla che riveli risultati dei questionari o i criteri con cui una persona è stata scelta. Chi ha disattivato gli inviti riceve solo i messaggi sugli esperimenti a cui è prenotato.</p>
+    <button>Metti in coda</button></form>`);
+});
+app.post('/broadcast', async c => {
+  const f = await c.req.parseBody(), t = String(f.target), subject = String(f.subject || '').trim().slice(0, 150), body = String(f.body || '').trim().slice(0, 5000);
+  if (!subject || !body) return back(c, '/admin/broadcast', 'err', 'Oggetto e testo sono obbligatori.');
+  const rows = t.startsWith('exp:') ? await all(c, "SELECT DISTINCT participant_id id FROM bookings WHERE experiment_id=? AND status='booked'", +t.slice(4))
+    : await all(c, `SELECT id FROM participants WHERE status='active' AND email_verified=1 AND notify=1 ${t === 'in_person' ? 'AND in_person=1' : ''}`);
+  await mailMany(c, rows.map(r => r.id), subject, body);
+  return back(c, '/admin/broadcast', 'ok', `${rows.length} email messe in coda.`);
+});
+
+export default app;

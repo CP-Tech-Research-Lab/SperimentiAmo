@@ -1,0 +1,14 @@
+[Unit]
+Description=SperimentiAmo mail agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/sperimentiamo-agent
+ExecStart=/usr/bin/python3 %h/sperimentiamo-agent/agent.py
+Restart=always
+RestartSec=15
+UMask=0077
+
+[Install]
+WantedBy=default.target

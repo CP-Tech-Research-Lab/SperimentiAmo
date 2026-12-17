@@ -1,0 +1,320 @@
+import { Hono } from 'hono';
+import { html } from 'hono/html';
+import { page, nl2br, questionnaireForm } from './ui';
+import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDate, normalizeCode, validCode, codeHash, validBlob, hashPassword, verifyPassword,
+  rateLimit, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity } from './lib';
+import { readAnswers, computeScores, Definition } from './qparse';
+
+const app = new Hono<{ Bindings: Env; Variables: any }>();
+const P = (c: Ctx) => c.get('participant');
+const back = (c: Ctx, path: string, key: 'ok' | 'err', msg: string) => c.redirect(`${path}${path.includes('?') ? '&' : '?'}${key}=${encodeURIComponent(msg)}`);
+
+const CODE_HELP = html`<p>Creiamo un codice che tu possa ricostruire in seguito: serve a permetterci di ricollegare le tue risposte ad altri dati senza compromettere la tua privacy.</p>
+<p>Inserisci le <b>iniziali di tua madre</b>, il <b>tuo giorno di nascita</b> e l'<b>anno di nascita di tuo padre</b>: se tua madre si chiamasse Maria Bianchi, il tuo giorno di nascita fosse il 1° gennaio e l'anno di nascita di tuo padre fosse il 1950, il codice sarebbe <b>MB011950</b>.</p>
+<p class="mute">Puoi adottare altri criteri a tua scelta (per esempio l'anno di nascita di tua madre), a patto di appuntarti il codice. Il codice è il tuo nome utente: ti servirà per accedere.</p>`;
+
+// ---------- public ----------
+app.get('/', async c => {
+  if (await loadSession(c, 'participant')) return c.redirect('/home');
+  return page(c, 'Benvenuto', html`<div class="card"><h1>Partecipa alla ricerca dell'Università di Pisa</h1>
+  <p>SperimentiAmo è il registro dei volontari per gli esperimenti dell'Università di Pisa. Iscriviti, compila i questionari quando vuoi e ricevi un'email quando c'è un esperimento adatto a te, online o in presenza.</p>
+  <p>Ti chiediamo solo un indirizzo email, che viene cifrato sul tuo dispositivo: il sito non può leggerlo e i ricercatori non vedono mai chi sei.</p>
+  <a class="btn" href="/signup">Iscriviti</a> <a class="btn sec" href="/login">Accedi</a></div>`);
+});
+
+const signupForm = (c: Ctx, error?: string) => page(c, 'Iscrizione', html`<h1>Iscrizione</h1>
+<form method="post" action="/signup" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}">
+  <h2>Il tuo codice personale</h2>${CODE_HELP}
+  <label>Codice</label><input type="text" name="code" required minlength="6" maxlength="16" pattern="[A-Za-z0-9]{6,16}" autocomplete="username" placeholder="es. MB011950">
+  <label>Password (almeno 10 caratteri)</label><input type="password" name="password" required minlength="10" autocomplete="new-password">
+  <label>Ripeti la password</label><input type="password" name="password2" required minlength="10" autocomplete="new-password">
+  <h2>Contatto</h2>
+  <label>Email</label><input type="email" data-email required autocomplete="email">
+  <p class="mute">L'indirizzo viene cifrato su questo dispositivo prima dell'invio. Lo useremo solo per avvisarti di nuovi esperimenti e per il recupero dell'accesso.</p>
+  <input type="hidden" name="email_blob">
+  <label class="inline"><input type="checkbox" name="in_person" value="1"> Sono disponibile anche per esperimenti in presenza a Pisa</label>
+  <h2>Consenso</h2>
+  <label class="inline"><input type="checkbox" name="adult" value="1" required> Dichiaro di avere almeno 18 anni</label>
+  <label class="inline"><input type="checkbox" name="consent" value="1" required> Ho letto l'<a href="/privacy" target="_blank">informativa sul trattamento dei dati</a> e acconsento al trattamento dei miei dati, comprese le risposte ai questionari che possono riguardare la salute</label>
+  <button>Crea account</button>
+</form><script src="/crypto.js"></script>`, { error });
+
+app.get('/signup', c => signupForm(c));
+app.post('/signup', async c => {
+  const f = await c.req.parseBody();
+  const code = normalizeCode(f.code as string), pw = String(f.password || '');
+  if (!validCode(code)) return signupForm(c, 'Il codice deve avere da 6 a 16 lettere o numeri.');
+  if (pw.length < 10 || pw.length > 200) return signupForm(c, 'La password deve avere almeno 10 caratteri.');
+  if (pw !== f.password2) return signupForm(c, 'Le due password non coincidono.');
+  if (!f.adult || !f.consent) return signupForm(c, 'Per iscriverti servono la conferma della maggiore età e il consenso.');
+  if (!validBlob(f.email_blob as string)) return signupForm(c, 'Non è stato possibile cifrare l\'email. Controlla che JavaScript sia attivo e riprova.');
+  const ch = await codeHash(c.env, code);
+  if (await one(c, 'SELECT 1 FROM participants WHERE code_hash=?', ch))
+    return signupForm(c, 'Questo codice è già in uso. Se ti sei già iscritto/a, accedi o usa il recupero accesso. Altrimenti aggiungi una lettera alla fine del codice e annotalo.');
+  let pid = 0;
+  for (let i = 0; i < 5 && !pid; i++) {
+    const cand = 100000000000 + (crypto.getRandomValues(new Uint32Array(2)).reduce((a, b) => a * 4294967296 + b, 0) % 900000000000);
+    if (!(await one(c, 'SELECT 1 FROM participants WHERE id=?', cand))) pid = cand;
+  }
+  await run(c, 'INSERT INTO participants(id,code_hash,pw_hash,email_blob,in_person,created_at) VALUES(?,?,?,?,?,?)', pid, ch, await hashPassword(pw), f.email_blob, f.in_person ? 1 : 0, now());
+  await enqueue(c, 'register', pid, { blob: f.email_blob, ...(await verifyMail(c, pid)) });
+  await createSession(c, 'participant', pid);
+  return back(c, '/home', 'ok', 'Account creato. Ti abbiamo inviato un\'email per confermare l\'indirizzo: può arrivare con qualche ritardo.');
+});
+
+const loginForm = (c: Ctx, error?: string) => page(c, 'Accesso', html`<h1>Accedi</h1><form method="post" action="/login" class="card">
+  <label>Codice personale</label><input type="text" name="code" required autocomplete="username">
+  <label>Password</label><input type="password" name="password" required autocomplete="current-password">
+  <button>Accedi</button> <a href="/forgot" style="margin-left:1rem">Non riesco ad accedere</a></form>`, { error });
+app.get('/login', c => loginForm(c));
+app.post('/login', async c => {
+  const f = await c.req.parseBody();
+  const ch = await codeHash(c.env, normalizeCode(f.code as string));
+  if (!(await rateLimit(c, 'p:' + ch))) return loginForm(c, 'Troppi tentativi. Riprova tra 15 minuti.');
+  const p = await one(c, "SELECT * FROM participants WHERE code_hash=? AND status='active'", ch);
+  if (!p || !(await verifyPassword(String(f.password || ''), p.pw_hash))) return loginForm(c, 'Codice o password non corretti.');
+  await run(c, 'DELETE FROM login_attempts WHERE key=?', 'p:' + ch);
+  await createSession(c, 'participant', p.id);
+  return c.redirect('/home');
+});
+app.post('/logout', async c => { await destroySession(c, 'participant'); return c.redirect('/'); });
+
+app.get('/forgot', c => page(c, 'Recupero accesso', html`<h1>Recupero accesso</h1>
+<form method="post" action="/forgot" class="card"><h2>Ricordo il codice, ma non la password</h2>
+  <label>Codice personale</label><input type="text" name="code" required><button>Invia il link di recupero</button></form>
+<form method="post" action="/forgot" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}"><h2>Non ricordo il codice</h2>
+  <p class="mute">Prova prima a ricostruirlo con la regola usata all'iscrizione (iniziali di tua madre, tuo giorno di nascita, anno di nascita di tuo padre).</p>
+  <label>Email usata per l'iscrizione</label><input type="email" data-email required><input type="hidden" name="email_blob"><button>Invia il link di recupero</button></form>
+<script src="/crypto.js"></script>`));
+app.post('/forgot', async c => {
+  const f = await c.req.parseBody();
+  if (await rateLimit(c, 'forgot', 60, 3600)) {
+    if (f.code) {
+      const p = await one(c, "SELECT id FROM participants WHERE code_hash=? AND status='active'", await codeHash(c.env, normalizeCode(f.code as string)));
+      if (p) await enqueue(c, 'mail', p.id, await resetMail(c, p.id));
+    } else if (validBlob(f.email_blob as string)) await enqueue(c, 'recover', null, { blob: f.email_blob, origin: new URL(c.req.url).origin });
+  }
+  return page(c, 'Recupero accesso', html`<div class="card"><h1>Controlla la tua email</h1><p>Se l'account esiste, riceverai un messaggio con un link per reimpostare l'accesso. L'invio può richiedere da qualche minuto a qualche ora.</p><a href="/login">Torna all'accesso</a></div>`);
+});
+
+app.get('/verify', async c => {
+  const t = await one(c, "SELECT * FROM tokens WHERE token_hash=? AND kind='verify' AND expires_at>?", await sha256(c.req.query('t') || ''), now());
+  if (!t) return page(c, 'Link non valido', html`<div class="card"><h1>Link non valido o scaduto</h1><p>Puoi richiedere una nuova email di conferma dalla pagina Profilo.</p></div>`, { status: 400 });
+  await run(c, 'UPDATE participants SET email_verified=1 WHERE id=?', t.participant_id);
+  await run(c, 'DELETE FROM tokens WHERE token_hash=?', t.token_hash);
+  return page(c, 'Email confermata', html`<div class="card"><h1>Email confermata</h1><p>Grazie. Da ora riceverai gli inviti ai nuovi esperimenti.</p><a class="btn" href="/home">Vai al sito</a></div>`);
+});
+
+const resetTok = async (c: Ctx, t: string) => one(c, "SELECT * FROM tokens WHERE token_hash=? AND kind='reset' AND expires_at>?", await sha256(t || ''), now());
+const resetForm = (c: Ctx, t: string, error?: string) => page(c, 'Nuova password', html`<h1>Reimposta l'accesso</h1><form method="post" action="/reset" class="card">
+  <input type="hidden" name="t" value="${t}">
+  <label>Nuova password (almeno 10 caratteri)</label><input type="password" name="password" required minlength="10" autocomplete="new-password">
+  <label>Nuovo codice personale <small>(solo se hai dimenticato quello vecchio)</small></label><input type="text" name="code" maxlength="16" pattern="[A-Za-z0-9]{6,16}">
+  <button>Salva</button></form>`, { error });
+const badLink = (c: Ctx) => page(c, 'Link non valido', html`<div class="card"><h1>Link non valido o scaduto</h1><a href="/forgot">Richiedi un nuovo link</a></div>`, { status: 400 });
+app.get('/reset', async c => (await resetTok(c, c.req.query('t') || '')) ? resetForm(c, c.req.query('t')!) : badLink(c));
+app.post('/reset', async c => {
+  const f = await c.req.parseBody(), t = await resetTok(c, f.t as string);
+  if (!t) return badLink(c);
+  const pw = String(f.password || '');
+  if (pw.length < 10 || pw.length > 200) return resetForm(c, f.t as string, 'La password deve avere almeno 10 caratteri.');
+  if (f.code) {
+    const code = normalizeCode(f.code as string);
+    if (!validCode(code)) return resetForm(c, f.t as string, 'Il codice deve avere da 6 a 16 lettere o numeri.');
+    const ch = await codeHash(c.env, code);
+    if (await one(c, 'SELECT 1 FROM participants WHERE code_hash=? AND id!=?', ch, t.participant_id)) return resetForm(c, f.t as string, 'Questo codice è già in uso: aggiungi una lettera alla fine.');
+    await run(c, 'UPDATE participants SET code_hash=? WHERE id=?', ch, t.participant_id);
+  }
+  await run(c, 'UPDATE participants SET pw_hash=? WHERE id=?', await hashPassword(pw), t.participant_id);
+  await run(c, "DELETE FROM tokens WHERE participant_id=? AND kind='reset'", t.participant_id);
+  await run(c, 'DELETE FROM sessions WHERE participant_id=?', t.participant_id);
+  return back(c, '/login', 'ok', 'Accesso reimpostato. Ora puoi entrare con la nuova password.');
+});
+
+app.get('/privacy', async c => {
+  const s = await one(c, "SELECT value FROM settings WHERE key='privacy_text'");
+  return page(c, 'Informativa', html`<div class="card"><h1>Informativa sul trattamento dei dati</h1><p>${nl2br(s?.value || 'Testo dell\'informativa non ancora inserito.')}</p></div>`);
+});
+app.get('/img/exp/:id', async c => {
+  const e = await one(c, "SELECT image, image_type FROM experiments WHERE id=? AND status!='draft'", +c.req.param('id'));
+  if (!e || !e.image) return c.notFound();
+  return new Response(new Uint8Array(e.image as any), { headers: { 'Content-Type': e.image_type, 'Cache-Control': 'private, max-age=300' } });
+});
+
+// ---------- logged-in area ----------
+const guard = async (c: Ctx, next: any) => {
+  const s = await loadSession(c, 'participant');
+  const p = s && await one(c, "SELECT * FROM participants WHERE id=? AND status='active'", s.participant_id);
+  if (!p) return c.redirect('/login');
+  c.set('participant', p);
+  await next();
+};
+for (const p of ['/home', '/experiments', '/experiments/*', '/bookings/*', '/questionnaires', '/questionnaires/*', '/profile', '/profile/*']) app.use(p, guard as any);
+const pp = (c: Ctx, title: string, body: any, o: any = {}) => page(c, title, body, { area: 'participant', ...o });
+
+const bookingCard = async (c: Ctx, b: any) => html`<div class="card"><h3><a href="/experiments/${b.experiment_id}">${b.title}</a></h3>
+  <p>${b.start ? html`<b>${fmtSlot(b.start)}</b> · ${b.location}` : html`<span class="tag">Online</span>`}
+  ${b.status === 'done' ? html`<span class="tag open">Completato</span>` : b.status === 'noshow' ? html`<span class="tag closed">Assente</span>` : ''}</p>
+  <p class="mute">Il tuo codice per questo esperimento: <span class="idcode">${await expId(c.env, b.experiment_id, b.participant_id)}</span></p></div>`;
+
+app.get('/home', async c => {
+  const p = P(c);
+  const bs = await all(c, `SELECT b.*, e.title, e.location, s.start FROM bookings b JOIN experiments e ON e.id=b.experiment_id LEFT JOIN slots s ON s.id=b.slot_id
+    WHERE b.participant_id=? AND b.status!='cancelled' ORDER BY COALESCE(s.start,'9') , b.id`, p.id);
+  const up = bs.filter(b => b.status === 'booked'), past = bs.filter(b => b.status !== 'booked');
+  return pp(c, 'Home', html`<h1>La tua area</h1>
+  ${p.email_verified ? '' : html`<p class="flash err">Il tuo indirizzo email non è ancora confermato: apri il link che ti abbiamo inviato (può arrivare con qualche ritardo). Senza conferma non riceverai gli inviti.</p>`}
+  <h2>Esperimenti prenotati</h2>${up.length ? await Promise.all(up.map(b => bookingCard(c, b))) : html`<p class="mute">Nessuna prenotazione. <a href="/experiments">Guarda gli esperimenti disponibili</a>.</p>`}
+  <h2>Esperimenti svolti</h2>${past.length ? await Promise.all(past.map(b => bookingCard(c, b))) : html`<p class="mute">Ancora nessuno.</p>`}
+  <h2>Questionari</h2><p><a href="/questionnaires">Compila o aggiorna i questionari</a>: più ne compili, più esperimenti potremo proporti.</p>`);
+});
+
+const visibleExperiment = (c: Ctx, id: number, pid: number) => one(c, `SELECT e.* FROM experiments e WHERE e.id=? AND (
+   EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?2 AND b.status!='cancelled')
+   OR (e.status='open' AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?2))))`, id, pid);
+
+app.get('/experiments', async c => {
+  const p = P(c);
+  const es = await all(c, `SELECT e.id,e.title,e.description,e.mode,e.duration_min,e.image_type FROM experiments e WHERE e.status='open'
+    AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?1))
+    AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status!='cancelled') ORDER BY e.id DESC`, p.id);
+  return pp(c, 'Esperimenti', html`<h1>Esperimenti disponibili</h1>${es.length ? html`<div class="grid">${es.map(e => html`<div class="card">
+    ${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : ''}<h3>${e.title}</h3>
+    <p><span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">${e.duration_min} min</span></p>
+    <p class="mute">${e.description.slice(0, 140)}${e.description.length > 140 ? '…' : ''}</p><a class="btn" href="/experiments/${e.id}">Dettagli</a></div>`)}</div>`
+    : html`<p class="mute">Al momento non ci sono esperimenti aperti. Ti avviseremo via email.</p>`}`);
+});
+
+app.get('/experiments/:id', async c => {
+  const p = P(c), e = await visibleExperiment(c, +c.req.param('id'), p.id);
+  if (!e) return pp(c, 'Non trovato', html`<p>Esperimento non disponibile.</p>`, { status: 404 });
+  const b = await one(c, "SELECT b.*, s.start FROM bookings b LEFT JOIN slots s ON s.id=b.slot_id WHERE b.experiment_id=? AND b.participant_id=? AND b.status!='cancelled'", e.id, p.id);
+  const pid_e = await expId(c.env, e.id, p.id);
+  let action;
+  if (b) {
+    const canCancel = b.status === 'booked' && (!b.start || b.start > nowRome());
+    action = html`<div class="card"><h2>${b.status === 'done' ? 'Hai completato questo esperimento' : b.status === 'noshow' ? 'Risulti assente' : 'Sei prenotato/a'}</h2>
+      ${b.start ? html`<p><b>${fmtSlot(b.start)}</b> · ${e.location}</p>` : ''}
+      <p>Il tuo codice per questo esperimento: <span class="idcode">${pid_e}</span><br><span class="mute">${e.mode === 'online' ? 'Se ti viene chiesto, inseriscilo nell\'esperimento.' : 'Comunicalo allo sperimentatore quando arrivi: non serve dire il tuo nome.'}</span></p>
+      ${e.mode === 'online' && e.online_url && b.status === 'booked' ? html`<a class="btn" href="${e.online_url.replaceAll('{ID}', pid_e)}" target="_blank" rel="noopener">Apri l'esperimento</a>` : ''}
+      ${canCancel ? html`<form method="post" action="/bookings/${b.id}/cancel"><button class="sec">Annulla la prenotazione</button></form>` : ''}</div>`;
+  } else {
+    const m = await expMeta(c, e), ev = evalFilter(m.filter, m.inPerson, p, await latestResponses(c, p.id), m.required);
+    if (ev.missing.length) {
+      const qs = await all(c, `SELECT id,title FROM questionnaires WHERE id IN (${ev.missing.map(() => '?').join(',')})`, ...ev.missing);
+      action = html`<div class="card"><h2>Prima di partecipare</h2><p>Per questo esperimento servono questi questionari:</p><ul>${qs.map(q => html`<li><a href="/questionnaires/${q.id}?next=/experiments/${e.id}">${q.title}</a></li>`)}</ul></div>`;
+    } else if (!ev.eligible) action = html`<div class="card"><h2>Non disponibile per te al momento</h2><p>Questo esperimento cerca partecipanti con caratteristiche specifiche e al momento non rientri nei criteri. Non dipende da te: ogni studio ha criteri diversi. Grazie comunque!</p></div>`;
+    else if (e.mode === 'online') action = html`<form method="post" action="/experiments/${e.id}/book" class="card"><h2>Partecipa</h2><button>Partecipa</button></form>`;
+    else {
+      const slots = await all(c, `SELECT s.* FROM slots s WHERE s.experiment_id=? AND s.start>? AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.slot_id=s.id AND b.status!='cancelled') ORDER BY s.start`, e.id, nowRome());
+      action = html`<form method="post" action="/experiments/${e.id}/book" class="card"><h2>Scegli un orario</h2>
+        ${slots.length ? html`<div class="slots">${slots.map(s => html`<label><input type="radio" name="slot" value="${s.id}" required> ${fmtSlot(s.start)}</label>`)}</div><button>Prenota</button>`
+          : html`<p class="mute">Al momento non ci sono orari liberi. Riprova più avanti.</p>`}</form>`;
+    }
+  }
+  return pp(c, e.title, html`<div class="card">${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : ''}<h1>${e.title}</h1>
+    <p><span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">circa ${e.duration_min} min</span></p>
+    <p>${nl2br(e.description)}</p>${e.mode === 'in_person' && e.location ? html`<p><b>Dove:</b> ${e.location}</p>` : ''}${e.contact ? html`<p><b>Contatto:</b> ${e.contact}</p>` : ''}</div>${action}`);
+});
+
+app.post('/experiments/:id/book', async c => {
+  const p = P(c), id = +c.req.param('id'), url = `/experiments/${id}`;
+  const e = await visibleExperiment(c, id, p.id);
+  if (!e || e.status !== 'open') return back(c, '/experiments', 'err', 'Questo esperimento non è più aperto.');
+  const m = await expMeta(c, e);
+  if (!evalFilter(m.filter, m.inPerson, p, await latestResponses(c, p.id), m.required).eligible) return c.redirect(url);
+  let slot: any = null;
+  if (e.mode === 'in_person') {
+    slot = await one(c, 'SELECT * FROM slots WHERE id=? AND experiment_id=? AND start>?', +((await c.req.parseBody()).slot as string), id, nowRome());
+    if (!slot) return back(c, url, 'err', 'Orario non valido.');
+  }
+  try { await run(c, 'INSERT INTO bookings(experiment_id,participant_id,slot_id,created_at) VALUES(?,?,?,?)', id, p.id, slot?.id ?? null, now()); }
+  catch { return back(c, url, 'err', 'Questo orario è appena stato preso, oppure sei già prenotato/a. Scegline un altro.'); }
+  await syncCapacity(c, id);
+  await mail(c, p.id, 'SperimentiAmo – prenotazione confermata', slot
+    ? `Ciao,\n\nla tua prenotazione è confermata per il giorno ${fmtSlot(slot.start)}.\nTrovi luogo, dettagli e il tuo codice nella tua area: ${new URL(c.req.url).origin}/home\n\nSe non puoi venire, annulla la prenotazione dal sito.`
+    : `Ciao,\n\nla tua partecipazione è registrata. Trovi il link all'esperimento nella tua area: ${new URL(c.req.url).origin}/home`);
+  return back(c, url, 'ok', 'Prenotazione confermata.');
+});
+
+app.post('/bookings/:id/cancel', async c => {
+  const p = P(c);
+  const b = await one(c, "SELECT b.*, s.start FROM bookings b LEFT JOIN slots s ON s.id=b.slot_id WHERE b.id=? AND b.participant_id=? AND b.status='booked'", +c.req.param('id'), p.id);
+  if (!b) return c.redirect('/home');
+  if (b.start && b.start <= nowRome()) return back(c, `/experiments/${b.experiment_id}`, 'err', 'Non è più possibile annullare.');
+  await run(c, "UPDATE bookings SET status='cancelled' WHERE id=?", b.id);
+  await syncCapacity(c, b.experiment_id);
+  return back(c, '/home', 'ok', 'Prenotazione annullata.');
+});
+
+// ---------- questionnaires ----------
+app.get('/questionnaires', async c => {
+  const p = P(c);
+  const qs = await all(c, `SELECT q.id,q.title,(SELECT MAX(created_at) FROM responses r WHERE r.questionnaire_id=q.id AND r.participant_id=?) last FROM questionnaires q WHERE q.active=1 ORDER BY q.title`, p.id);
+  return pp(c, 'Questionari', html`<h1>Questionari</h1><p class="mute">Puoi compilarli quando vuoi e ricompilarli se qualcosa è cambiato. Le risposte sono associate a un numero casuale, non al tuo nome.</p>
+  ${qs.length ? html`<div class="tablewrap"><table>${qs.map(q => html`<tr><td>${q.title}</td><td>${q.last ? html`<span class="tag open">Compilato il ${fmtDate(q.last)}</span>` : html`<span class="tag">Da compilare</span>`}</td>
+    <td><a href="/questionnaires/${q.id}">${q.last ? 'Ricompila' : 'Compila'}</a></td></tr>`)}</table></div>` : html`<p class="mute">Nessun questionario disponibile.</p>`}`);
+});
+const loadQ = async (c: Ctx, id: number) => {
+  const q = await one(c, 'SELECT q.*, v.definition FROM questionnaires q JOIN questionnaire_versions v ON v.questionnaire_id=q.id AND v.version=q.version WHERE q.id=? AND q.active=1', id);
+  return q && { ...q, def: JSON.parse(q.definition) as Definition };
+};
+const safeNext = (n: any) => (typeof n === 'string' && /^\/experiments\/\d+$/.test(n) ? n : '');
+const qPage = (c: Ctx, q: any, next: string, prev = {}, errors: string[] = []) => pp(c, q.title, html`<h1>${q.title}</h1>${q.def.description ? html`<p class="mute">${q.def.description}</p>` : ''}
+  ${questionnaireForm(q.def, `/questionnaires/${q.id}${next ? '?next=' + next : ''}`, prev, errors)}
+  <p class="mute">Se rispondere a queste domande ti crea disagio, puoi interrompere in qualsiasi momento. In caso di difficoltà rivolgiti al tuo medico o, in emergenza, al 112.</p>`,
+  { error: errors.length ? 'Controlla le domande evidenziate: mancano risposte o non sono valide.' : undefined });
+app.get('/questionnaires/:id', async c => { const q = await loadQ(c, +c.req.param('id')); return q ? qPage(c, q, safeNext(c.req.query('next'))) : c.redirect('/questionnaires'); });
+app.post('/questionnaires/:id', async c => {
+  const q = await loadQ(c, +c.req.param('id')), next = safeNext(c.req.query('next'));
+  if (!q) return c.redirect('/questionnaires');
+  const fd = await c.req.formData();
+  const { answers, errors } = readAnswers(q.def, n => fd.getAll(n).map(String));
+  if (errors.length) { const prev: any = {}; for (const [k, v] of (fd as any).entries()) if (k.startsWith('q_')) prev[k.slice(2)] = fd.getAll(k).length > 1 ? fd.getAll(k) : v; return qPage(c, q, next, prev, errors); }
+  await run(c, 'INSERT INTO responses(participant_id,questionnaire_id,version,answers,scores,created_at) VALUES(?,?,?,?,?,?)', P(c).id, q.id, q.version, JSON.stringify(answers), JSON.stringify(computeScores(q.def, answers)), now());
+  return back(c, next || '/questionnaires', 'ok', 'Risposte salvate. Grazie!');
+});
+
+// ---------- profile ----------
+app.get('/profile', c => { const p = P(c); return pp(c, 'Profilo', html`<h1>Profilo</h1>
+  <form method="post" action="/profile/prefs" class="card"><h2>Disponibilità</h2>
+    <label class="inline"><input type="checkbox" name="in_person" value="1" ${p.in_person ? 'checked' : ''}> Sono disponibile per esperimenti in presenza a Pisa</label>
+    <label class="inline"><input type="checkbox" name="notify" value="1" ${p.notify ? 'checked' : ''}> Voglio ricevere via email gli inviti ai nuovi esperimenti</label><button>Salva</button></form>
+  <form method="post" action="/profile/email" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}"><h2>Email</h2>
+    <p class="mute">Per la tua privacy il sito non può mostrare il tuo indirizzo. Stato: ${p.email_verified ? 'confermato' : 'in attesa di conferma'}.</p>
+    <label>Nuovo indirizzo (oppure lo stesso, per ricevere di nuovo l'email di conferma)</label><input type="email" data-email required><input type="hidden" name="email_blob"><button>Aggiorna email</button></form>
+  <form method="post" action="/profile/password" class="card"><h2>Password</h2>
+    <label>Password attuale</label><input type="password" name="current" required autocomplete="current-password">
+    <label>Nuova password (almeno 10 caratteri)</label><input type="password" name="password" required minlength="10" autocomplete="new-password"><button>Cambia password</button></form>
+  <form method="post" action="/profile/delete" class="card"><h2>Elimina account</h2>
+    <p>Vengono eliminati definitivamente il tuo indirizzo email, le risposte ai questionari e le prenotazioni. I dati già consegnati ai ricercatori in forma pseudonimizzata non possono più essere ricondotti a te.</p>
+    <label>Password, per conferma</label><input type="password" name="current" required autocomplete="current-password"><button class="danger">Elimina il mio account</button></form>
+  <script src="/crypto.js"></script>`); });
+app.post('/profile/prefs', async c => { const f = await c.req.parseBody(); await run(c, 'UPDATE participants SET in_person=?, notify=? WHERE id=?', f.in_person ? 1 : 0, f.notify ? 1 : 0, P(c).id); return back(c, '/profile', 'ok', 'Preferenze salvate.'); });
+app.post('/profile/email', async c => {
+  const f = await c.req.parseBody(), p = P(c);
+  if (!validBlob(f.email_blob as string)) return back(c, '/profile', 'err', 'Non è stato possibile cifrare l\'email.');
+  await run(c, 'UPDATE participants SET email_blob=?, email_verified=0 WHERE id=?', f.email_blob, p.id);
+  await enqueue(c, 'change_email', p.id, { blob: f.email_blob, ...(await verifyMail(c, p.id)) });
+  return back(c, '/profile', 'ok', 'Ti abbiamo inviato un\'email di conferma al nuovo indirizzo.');
+});
+app.post('/profile/password', async c => {
+  const f = await c.req.parseBody(), p = P(c), pw = String(f.password || '');
+  if (!(await verifyPassword(String(f.current || ''), p.pw_hash))) return back(c, '/profile', 'err', 'La password attuale non è corretta.');
+  if (pw.length < 10 || pw.length > 200) return back(c, '/profile', 'err', 'La nuova password deve avere almeno 10 caratteri.');
+  await run(c, 'UPDATE participants SET pw_hash=? WHERE id=?', await hashPassword(pw), p.id);
+  return back(c, '/profile', 'ok', 'Password aggiornata.');
+});
+app.post('/profile/delete', async c => {
+  const f = await c.req.parseBody(), p = P(c);
+  if (!(await verifyPassword(String(f.current || ''), p.pw_hash))) return back(c, '/profile', 'err', 'Password non corretta.');
+  const exps = await all(c, 'SELECT DISTINCT experiment_id e FROM bookings WHERE participant_id=?', p.id);
+  await c.env.DB.batch(['responses', 'bookings', 'invitations', 'sessions', 'tokens'].map(t => c.env.DB.prepare(`DELETE FROM ${t} WHERE participant_id=?`).bind(p.id))
+    .concat([c.env.DB.prepare("DELETE FROM mail_jobs WHERE participant_id=? AND status IN ('pending','leased')").bind(p.id), c.env.DB.prepare('DELETE FROM participants WHERE id=?').bind(p.id)]));
+  for (const x of exps) await syncCapacity(c, x.e);
+  await enqueue(c, 'delete', p.id, {});
+  await destroySession(c, 'participant');
+  return back(c, '/', 'ok', 'Account eliminato.');
+});
+
+export default app;
