@@ -291,7 +291,7 @@ const safeNext = (n: any) => (typeof n === 'string' && /^\/experiments\/\d+$/.te
 const qPage = (c: Ctx, q: any, next: string, prev = {}, errors: string[] = []) => pp(c, q.title, html`<a class="backlink" href="${next || '/questionnaires'}">← ${next ? 'Torna all\'esperimento' : 'Questionari'}</a><h1>${q.title}</h1>${q.def.description ? html`<p class="mute">${q.def.description}</p>` : ''}
   ${questionnaireForm(q.def, `/questionnaires/${q.id}${next ? '?next=' + next : ''}`, prev, errors, `${q.id}v${q.version}`)}
   <p class="mute">Se rispondere a queste domande ti crea disagio, puoi interrompere in qualsiasi momento. In caso di difficoltà rivolgiti al tuo medico o, in emergenza, al 112.</p>`,
-  { error: errors.length ? 'Controlla le domande evidenziate: mancano risposte o non sono valide.' : undefined });
+  { wide: true, error: errors.length ? 'Controlla le domande evidenziate: mancano risposte o non sono valide.' : undefined });
 app.get('/questionnaires/:id', async c => { const q = await loadQ(c, +c.req.param('id')); return q ? qPage(c, q, safeNext(c.req.query('next'))) : c.redirect('/questionnaires'); });
 app.post('/questionnaires/:id', async c => {
   const q = await loadQ(c, +c.req.param('id')), next = safeNext(c.req.query('next'));

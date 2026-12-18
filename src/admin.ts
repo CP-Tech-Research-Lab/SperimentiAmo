@@ -43,8 +43,8 @@ app.get('/', async c => {
   <div class="stats"><div class="stat"><b>${s.p}</b><span>iscritti (${s.v} con email confermata)</span></div><div class="stat"><b>${s.ip}</b><span>disponibili in presenza</span></div>
     <div class="stat"><b>${s.r}</b><span>questionari compilati</span></div><div class="stat"><b>${s.eo}</b><span>esperimenti aperti</span></div></div>
   <h2>Prossime sessioni</h2>
-  ${up.length ? html`<div class="tablewrap"><table><tr><th>Quando</th><th>Esperimento</th><th>Dove</th><th>Codice partecipante</th></tr>${await Promise.all(up.map(async b => html`<tr><td>${fmtSlot(b.start)}</td>
-    <td><a href="/admin/experiments/${b.experiment_id}?tab=partecipanti">${b.title}</a></td><td>${b.location}</td><td><span class="idcode sm">${await expId(c.env, b.experiment_id, b.participant_id)}</span></td></tr>`))}</table></div>`
+  ${up.length ? html`<div class="tablewrap"><table class="stack"><tr><th>Quando</th><th>Esperimento</th><th>Dove</th><th>Codice partecipante</th></tr>${await Promise.all(up.map(async b => html`<tr><td><b>${fmtSlot(b.start)}</b></td>
+    <td><a href="/admin/experiments/${b.experiment_id}?tab=partecipanti">${b.title}</a></td><td data-l="Dove">${b.location}</td><td data-l="Codice"><span class="idcode sm">${await expId(c.env, b.experiment_id, b.participant_id)}</span></td></tr>`))}</table></div>`
     : html`<div class="card"><p class="mute">Nessuna sessione prenotata.</p><a class="btn" href="/admin/experiments/new">Nuovo esperimento</a></div>`}
   <h2>Invio email</h2>
   <div class="card"><p>${age === null ? html`<span class="tag closed">Agente mai collegato</span>` : age < 300 ? html`<span class="tag open">Agente collegato</span>` : html`<span class="tag warn">Agente non collegato da ${Math.round(age / 60)} min</span>`}
@@ -180,8 +180,8 @@ app.get('/experiments/:id', async c => {
   } else {
     const bs = await all(c, 'SELECT b.*, s.start FROM bookings b LEFT JOIN slots s ON s.id=b.slot_id WHERE b.experiment_id=? ORDER BY COALESCE(s.start, b.created_at)', id);
     const act = (b: any, st: string, label: string, cls = 'sec', confirm = '') => html`<button class="small ${cls}" name="status" value="${st}" ${confirm ? raw(`data-confirm="${confirm}"`) : ''}>${label}</button>`;
-    body = html`${bs.length ? html`<div class="tablewrap"><table><tr><th>Codice</th><th>Turno</th><th>Stato</th><th>Azioni</th></tr>${await Promise.all(bs.map(async b => html`<tr>
-      <td><span class="idcode sm">${await expId(c.env, id, b.participant_id)}</span></td><td>${b.start ? fmtSlot(b.start) : '—'}</td>
+    body = html`${bs.length ? html`<div class="tablewrap"><table class="stack"><tr><th>Codice</th><th>Turno</th><th>Stato</th><th>Azioni</th></tr>${await Promise.all(bs.map(async b => html`<tr>
+      <td><span class="idcode sm">${await expId(c.env, id, b.participant_id)}</span></td><td data-l="Turno">${b.start ? fmtSlot(b.start) : '—'}</td>
       <td><span class="tag ${b.status === 'done' ? 'open' : b.status === 'noshow' || b.status === 'cancelled' ? 'closed' : ''}">${bLabel[b.status]}</span></td>
       <td>${b.status === 'cancelled' ? '' : html`<form method="post" action="/admin/bookings/${b.id}/status" class="actions">${b.status === 'booked' ? html`${act(b, 'done', 'Segna completato', '')}${act(b, 'noshow', 'Segna assente')}` : act(b, 'booked', 'Riporta a prenotato')}
         ${act(b, 'cancelled', 'Annulla prenotazione', 'danger', 'Annullare questa prenotazione? Il turno torna libero.')}</form>`}</td></tr>`))}</table></div>`
