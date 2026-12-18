@@ -72,7 +72,7 @@ app.get('/', async c => {
     const bands = (q.def.bands || []).filter(bd => bd.score === main?.name).map((bd, i) => ({ ...bd, n: nums.filter(v => v >= bd.min && v <= bd.max).length, color: RAMP[Math.min(i, RAMP.length - 1)] }));
     const bl = (bd: any) => link({}, [[`${q.id}|${main!.name}`, '>=', bd.min], [`${q.id}|${main!.name}`, '<=', bd.max]]);
     return html`<section class="panel qstat"><header><h3>${q.title}</h3><p><b>${vals.length}</b> compilazioni <span class="mute">· ${matched.length ? Math.round((100 * vals.length) / matched.length) : 0}% di ${matched.length}</span></p></header>${hist}
-      ${bands.length && nums.length ? html`<h4>Fasce di punteggio</h4><div class="stack">${bands.filter(bd => bd.n).map(bd => html`<a href="${bl(bd)}" style="flex:${bd.n};background:${bd.color}" data-tip="${bd.label} (${bd.min}–${bd.max}): ${bd.n} persone" aria-label="${bd.label}: ${bd.n}"></a>`)}</div>
+      ${bands.length && nums.length ? html`<h4>Fasce di punteggio</h4><div class="bandbar">${bands.filter(bd => bd.n).map(bd => html`<a href="${bl(bd)}" style="flex:${bd.n};background:${bd.color}" data-tip="${bd.label} (${bd.min}–${bd.max}): ${bd.n} persone" aria-label="${bd.label}: ${bd.n}"></a>`)}</div>
         <ul class="legend">${bands.map(bd => html`<li><a href="${bl(bd)}" title="Filtra su questa fascia"><i style="background:${bd.color}"></i><span>${bd.label} <small>${bd.min}–${bd.max}</small></span><b>${bd.n}</b></a></li>`)}</ul>` : ''}</section>`;
   });
 
