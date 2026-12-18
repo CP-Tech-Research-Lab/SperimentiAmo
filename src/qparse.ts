@@ -1,7 +1,7 @@
 // Questionnaire definition format (Markdown-like). See README for the full description.
 export type Option = { v: string; label: string };
 export type Item = { type: 'item'; id: string; kind: 'scale' | 'choice' | 'multi' | 'number' | 'text' | 'time';
-  scale?: string; options?: Option[]; min?: number; max?: number; reverse: boolean; optional: boolean; text: string };
+  scale?: string; options?: Option[]; min?: number; max?: number; reverse: boolean; optional: boolean; text: string; part?: string };
 export type Block = Item | { type: 'section'; text: string };
 export type Score = { name: string; fn: 'sum' | 'mean' | 'builtin'; items: string[] };
 export type Definition = { slug: string; title: string; description: string; intro: string;
@@ -58,12 +58,12 @@ export function parseQuestionnaire(src: string): Definition {
     }
     if ((m = t.match(/^(\w+)\.\s*\[([^\]]+)\]\s*(.+)$/))) {
       started = true;
-      const id = m[1], text = m[3].trim();
+      const id = m[1], [text, part] = m[3].split(' | ').map(x => x.trim());
       if (def.blocks.some(b => b.type === 'item' && b.id === id)) fail(n, `item "${id}" duplicato`);
       const parts = m[2].split(/[\s,]+/).filter(Boolean);
       const flags = parts.filter(p => p === 'reverse' || p === 'optional');
       const rest = parts.filter(p => p !== 'reverse' && p !== 'optional');
-      const item: Item = { type: 'item', id, kind: 'scale', reverse: flags.includes('reverse'), optional: flags.includes('optional'), text };
+      const item: Item = { type: 'item', id, kind: 'scale', reverse: flags.includes('reverse'), optional: flags.includes('optional'), text, ...(part ? { part } : {}) };
       const k = rest[0];
       if (k === 'text' || k === 'time') item.kind = k;
       else if (k === 'choice' || k === 'multi') { item.kind = k; item.options = []; }

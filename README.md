@@ -89,11 +89,14 @@ Questionnaires are text files uploaded from the admin page (examples in `questio
        - a = A
        - b = B
     7. [text optional] Testo libero
+    8a. [freq] Stessa situazione | Prima valutazione
+    8b. [freq] Stessa situazione | Seconda valutazione
 
     @score totale = sum(1-3, 5)
     @score media = mean(1, 2)
 
-Editing a questionnaire creates a new version; answers stay tied to the version they were given on.
+Consecutive items with the same text before ` | ` are shown together as one question with several
+ratings (see `lsas.md`). Editing a questionnaire creates a new version; answers stay tied to the version they were given on.
 Scores can only be sums or means, so instruments with algorithmic scoring (e.g. PSQI components)
 can be collected but not scored here.
 

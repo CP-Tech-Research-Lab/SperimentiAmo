@@ -16,54 +16,54 @@ Per ogni item, valutare il grado di paura/ansia e di evitamento, secondo le scal
 2 = Spesso (33-66%)
 3 = Sempre o quasi (67-100%)
 
-1a. [paura] Telefonare in pubblico – paura/ansia
-1e. [evitamento] Telefonare in pubblico – evitamento
-2a. [paura] Partecipare a piccoli gruppi – paura/ansia
-2e. [evitamento] Partecipare a piccoli gruppi – evitamento
-3a. [paura] Mangiare in luoghi pubblici – paura/ansia
-3e. [evitamento] Mangiare in luoghi pubblici – evitamento
-4a. [paura] Bere insieme con altri in luoghi pubblici – paura/ansia
-4e. [evitamento] Bere insieme con altri in luoghi pubblici – evitamento
-5a. [paura] Parlare con persone in posizione di autorità – paura/ansia
-5e. [evitamento] Parlare con persone in posizione di autorità – evitamento
-6a. [paura] Recitare, esibirsi o fare un discorso di fronte a un pubblico – paura/ansia
-6e. [evitamento] Recitare, esibirsi o fare un discorso di fronte a un pubblico – evitamento
-7a. [paura] Andare a una festa – paura/ansia
-7e. [evitamento] Andare a una festa – evitamento
-8a. [paura] Lavorare mentre si è osservati – paura/ansia
-8e. [evitamento] Lavorare mentre si è osservati – evitamento
-9a. [paura] Scrivere mentre si è osservati – paura/ansia
-9e. [evitamento] Scrivere mentre si è osservati – evitamento
-10a. [paura] Chiamare al telefono qualcuno che non si conosce bene – paura/ansia
-10e. [evitamento] Chiamare al telefono qualcuno che non si conosce bene – evitamento
-11a. [paura] Parlare con persone che non si conoscono molto bene – paura/ansia
-11e. [evitamento] Parlare con persone che non si conoscono molto bene – evitamento
-12a. [paura] Incontrarsi con estranei – paura/ansia
-12e. [evitamento] Incontrarsi con estranei – evitamento
-13a. [paura] Urinare in un gabinetto pubblico – paura/ansia
-13e. [evitamento] Urinare in un gabinetto pubblico – evitamento
-14a. [paura] Entrare in una stanza mentre gli altri sono già seduti – paura/ansia
-14e. [evitamento] Entrare in una stanza mentre gli altri sono già seduti – evitamento
-15a. [paura] Essere al centro dell'attenzione – paura/ansia
-15e. [evitamento] Essere al centro dell'attenzione – evitamento
-16a. [paura] Prendere la parola in una riunione – paura/ansia
-16e. [evitamento] Prendere la parola in una riunione – evitamento
-17a. [paura] Sottoporsi ad un test, ad un esame o ad una interrogazione – paura/ansia
-17e. [evitamento] Sottoporsi ad un test, ad un esame o ad una interrogazione – evitamento
-18a. [paura] Esprimere disaccordo/disapprovazione a persone poco conosciute – paura/ansia
-18e. [evitamento] Esprimere disaccordo/disapprovazione a persone poco conosciute – evitamento
-19a. [paura] Guardare negli occhi una persona che non si conosce molto bene – paura/ansia
-19e. [evitamento] Guardare negli occhi una persona che non si conosce molto bene – evitamento
-20a. [paura] Fare una relazione di fronte ad un gruppo – paura/ansia
-20e. [evitamento] Fare una relazione di fronte ad un gruppo – evitamento
-21a. [paura] Cercare di conoscere qualcuno – paura/ansia
-21e. [evitamento] Cercare di conoscere qualcuno – evitamento
-22a. [paura] Restituire la merce ad un negozio – paura/ansia
-22e. [evitamento] Restituire la merce ad un negozio – evitamento
-23a. [paura] Dare una festa – paura/ansia
-23e. [evitamento] Dare una festa – evitamento
-24a. [paura] Resistere ad un venditore invadente – paura/ansia
-24e. [evitamento] Resistere ad un venditore invadente – evitamento
+1a. [paura] Telefonare in pubblico | Paura/ansia
+1e. [evitamento] Telefonare in pubblico | Evitamento
+2a. [paura] Partecipare a piccoli gruppi | Paura/ansia
+2e. [evitamento] Partecipare a piccoli gruppi | Evitamento
+3a. [paura] Mangiare in luoghi pubblici | Paura/ansia
+3e. [evitamento] Mangiare in luoghi pubblici | Evitamento
+4a. [paura] Bere insieme con altri in luoghi pubblici | Paura/ansia
+4e. [evitamento] Bere insieme con altri in luoghi pubblici | Evitamento
+5a. [paura] Parlare con persone in posizione di autorità | Paura/ansia
+5e. [evitamento] Parlare con persone in posizione di autorità | Evitamento
+6a. [paura] Recitare, esibirsi o fare un discorso di fronte a un pubblico | Paura/ansia
+6e. [evitamento] Recitare, esibirsi o fare un discorso di fronte a un pubblico | Evitamento
+7a. [paura] Andare a una festa | Paura/ansia
+7e. [evitamento] Andare a una festa | Evitamento
+8a. [paura] Lavorare mentre si è osservati | Paura/ansia
+8e. [evitamento] Lavorare mentre si è osservati | Evitamento
+9a. [paura] Scrivere mentre si è osservati | Paura/ansia
+9e. [evitamento] Scrivere mentre si è osservati | Evitamento
+10a. [paura] Chiamare al telefono qualcuno che non si conosce bene | Paura/ansia
+10e. [evitamento] Chiamare al telefono qualcuno che non si conosce bene | Evitamento
+11a. [paura] Parlare con persone che non si conoscono molto bene | Paura/ansia
+11e. [evitamento] Parlare con persone che non si conoscono molto bene | Evitamento
+12a. [paura] Incontrarsi con estranei | Paura/ansia
+12e. [evitamento] Incontrarsi con estranei | Evitamento
+13a. [paura] Urinare in un gabinetto pubblico | Paura/ansia
+13e. [evitamento] Urinare in un gabinetto pubblico | Evitamento
+14a. [paura] Entrare in una stanza mentre gli altri sono già seduti | Paura/ansia
+14e. [evitamento] Entrare in una stanza mentre gli altri sono già seduti | Evitamento
+15a. [paura] Essere al centro dell'attenzione | Paura/ansia
+15e. [evitamento] Essere al centro dell'attenzione | Evitamento
+16a. [paura] Prendere la parola in una riunione | Paura/ansia
+16e. [evitamento] Prendere la parola in una riunione | Evitamento
+17a. [paura] Sottoporsi ad un test, ad un esame o ad una interrogazione | Paura/ansia
+17e. [evitamento] Sottoporsi ad un test, ad un esame o ad una interrogazione | Evitamento
+18a. [paura] Esprimere disaccordo/disapprovazione a persone poco conosciute | Paura/ansia
+18e. [evitamento] Esprimere disaccordo/disapprovazione a persone poco conosciute | Evitamento
+19a. [paura] Guardare negli occhi una persona che non si conosce molto bene | Paura/ansia
+19e. [evitamento] Guardare negli occhi una persona che non si conosce molto bene | Evitamento
+20a. [paura] Fare una relazione di fronte ad un gruppo | Paura/ansia
+20e. [evitamento] Fare una relazione di fronte ad un gruppo | Evitamento
+21a. [paura] Cercare di conoscere qualcuno | Paura/ansia
+21e. [evitamento] Cercare di conoscere qualcuno | Evitamento
+22a. [paura] Restituire la merce ad un negozio | Paura/ansia
+22e. [evitamento] Restituire la merce ad un negozio | Evitamento
+23a. [paura] Dare una festa | Paura/ansia
+23e. [evitamento] Dare una festa | Evitamento
+24a. [paura] Resistere ad un venditore invadente | Paura/ansia
+24e. [evitamento] Resistere ad un venditore invadente | Evitamento
 
 @score totale = sum(1a-24e)
 @score paura = sum(1a, 2a, 3a, 4a, 5a, 6a, 7a, 8a, 9a, 10a, 11a, 12a, 13a, 14a, 15a, 16a, 17a, 18a, 19a, 20a, 21a, 22a, 23a, 24a)
