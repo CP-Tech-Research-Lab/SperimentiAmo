@@ -18,7 +18,7 @@ app.use('*', async (c, next) => {
     if (!sameHost && site !== 'same-origin') return page(c as any, 'Richiesta non valida', html`<div class="card"><h1>Richiesta non valida</h1><p>Ricarica la pagina e riprova.</p></div>`, { status: 403 });
   }
   await next();
-  c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   c.header('Referrer-Policy', 'same-origin');
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Strict-Transport-Security', 'max-age=31536000');

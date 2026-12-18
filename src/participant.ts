@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
-import { html } from 'hono/html';
-import { page, nl2br, questionnaireForm } from './ui';
+import { html, raw } from 'hono/html';
+import { page, nl2br, questionnaireForm, ICON } from './ui';
 import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDay, fmtDate, normalizeCode, validCode, codeHash, validBlob, hashPassword, verifyPassword,
   origin, rateLimit, ipLimit, formToken, formTokenOk, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity, UNIVERSITIES, uniName, validUni, mapsUrl, icsFile, googleCalUrl, CalEvent } from './lib';
 import { readAnswers, computeScores, Definition } from './qparse';
@@ -16,20 +16,32 @@ const CODE_HELP = html`<p>Creiamo un codice che tu possa ricostruire in seguito:
 // ---------- public ----------
 app.get('/', async c => {
   if (await loadSession(c, 'participant')) return c.redirect('/home');
-  return page(c, 'Partecipa alla ricerca', html`<section class="hero"><h1>Partecipa alla ricerca dell'Università di Pisa</h1>
-    <p>SperimentiAmo è il registro dei volontari per gli esperimenti di psicologia e neuroscienze. Scegli tu a cosa partecipare, online o in presenza.</p>
-    <a class="btn" href="/signup">Iscriviti</a><a class="btn sec" href="/login">Ho già un account</a></section>
-  <h2>Come funziona</h2>
-  <div class="grid steps"><div class="card"><h3>Ti iscrivi</h3><p class="mute">Bastano un codice personale e un indirizzo email. Niente nome e cognome.</p></div>
-    <div class="card"><h3>Compili i questionari</h3><p class="mute">Quando vuoi, con i tuoi tempi. Servono a proporti gli studi adatti a te.</p></div>
-    <div class="card"><h3>Scegli gli esperimenti</h3><p class="mute">Ti avvisiamo via email quando c'è uno studio per te: prenoti l'orario che preferisci.</p></div></div>
-  <div class="card"><h2>La tua privacy</h2><ul class="checks">
-    <li>Il tuo indirizzo email viene cifrato sul tuo dispositivo: il sito non può leggerlo.</li>
-    <li>I ricercatori vedono solo un codice, diverso per ogni esperimento, e mai chi sei.</li>
-    <li>Puoi cancellare il tuo account e i tuoi dati in qualsiasi momento.</li></ul>
-    <p><a href="/privacy">Leggi l'informativa completa</a></p></div>`);
+  const n = await one(c, `SELECT (SELECT COUNT(*) FROM experiments WHERE status='open') e, (SELECT COUNT(*) FROM questionnaires WHERE active=1) q`);
+  return page(c, 'Partecipa alla ricerca', html`
+  <section class="lhero"><div class="wrap lhero-in"><div>
+      <p class="eyebrow">Università di Pisa · rete Circle U.</p>
+      <h1>Partecipa alla ricerca.<br>Senza dirci chi sei.</h1>
+      <p class="lead">SperimentiAmo è il registro dei volontari per gli esperimenti di psicologia e neuroscienze. Scegli tu a cosa partecipare, online o in presenza.</p>
+      <div class="actions"><a class="btn big" href="/signup">Iscriviti</a><a class="btn big ghost" href="/login">Ho già un account</a></div>
+      <ul class="lfacts"><li><b>${n.e}</b> esperimenti aperti</li><li><b>${UNIVERSITIES.length}</b> università</li><li><b>2 min</b> per iscriverti</li></ul></div>
+    <div class="lpreview" aria-hidden="true">
+      <div class="ticket demo"><div class="tdate"><span>mar</span><b>14</b><span>gen</span></div>
+        <div class="tbody"><p class="tk">Il tuo prossimo appuntamento</p><p class="tt">Attenzione e memoria visiva</p><p class="tm">${ICON.clock} 10:00 · 45 min</p><p class="tm">${ICON.place} Largo Lazzarino 1</p></div>
+        <div class="tstub"><span>Il tuo codice</span><b>7F3A-91BC</b></div></div>
+      <div class="lmini"><div class="ring" style="--p:75"><b>3/4</b></div><div><b>Questionari compilati</b><span>Ne manca uno per sbloccare altri studi</span></div></div>
+    </div></div></section>
+  <section class="band"><div class="wrap"><h2 class="center">Come funziona</h2>
+    <ol class="lsteps"><li><span class="n">1</span><h3>Ti iscrivi</h3><p>Un codice personale e un indirizzo email. Niente nome e cognome.</p></li>
+      <li><span class="n">2</span><h3>Compili i questionari</h3><p>Quando vuoi, con i tuoi tempi. Servono a proporti gli studi adatti a te.</p></li>
+      <li><span class="n">3</span><h3>Scegli gli esperimenti</h3><p>Ti avvisiamo quando c'è uno studio per te: prenoti l'orario che preferisci.</p></li></ol></div></section>
+  <section class="band dark"><div class="wrap lpriv"><div><p class="eyebrow">La tua privacy</p><h2>I ricercatori vedono un codice. Mai te.</h2>
+      <p>Il tuo indirizzo email viene cifrato sul tuo dispositivo prima di essere inviato: il sito lo conserva ma non può leggerlo. Le risposte ai questionari sono legate a un numero casuale.</p>
+      <p>Puoi cancellare account e dati in qualsiasi momento. <a href="/privacy">Leggi l'informativa</a></p></div>
+    <ol class="flow"><li><span class="fi">${ICON.mail}</span><div><b>Il tuo dispositivo</b><span>Scrivi la tua email, viene cifrata subito</span></div></li>
+      <li><span class="fi">${ICON.lock}</span><div><b>Il sito</b><span>Conserva l'email cifrata e le tue risposte, separate</span></div></li>
+      <li><span class="fi">${ICON.people}</span><div><b>Chi fa ricerca</b><span>Vede solo un codice, diverso per ogni esperimento: <code>7F3A-91BC</code></span></div></li></ol></div></section>
+  <section class="band"><div class="wrap center"><h2>Vuoi partecipare?</h2><p class="lead mute">L'iscrizione richiede un paio di minuti.</p><a class="btn big" href="/signup">Iscriviti</a></div></section>`, { bleed: true });
 });
-
 
 const signupPage = async (c: Ctx, error?: string) => page(c, 'Iscrizione', html`<h1>Iscrizione</h1>
 <form method="post" action="/signup" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}" data-ajax>
@@ -174,22 +186,66 @@ const guard = async (c: Ctx, next: any) => {
 for (const p of ['/home', '/experiments', '/experiments/*', '/bookings/*', '/questionnaires', '/questionnaires/*', '/profile', '/profile/*']) app.use(p, guard as any);
 const pp = (c: Ctx, title: string, body: any, o: any = {}) => page(c, title, body, { area: 'participant', ...o });
 
-const bookingCard = async (c: Ctx, b: any) => html`<div class="card"><h3><a href="/experiments/${b.experiment_id}">${b.title}</a></h3>
-  <p>${b.start ? html`<b>${fmtSlot(b.start)}</b> · ${b.location}` : html`<span class="tag">Online</span>`}
-  ${b.status === 'done' ? html`<span class="tag open">Completato</span>` : b.status === 'noshow' ? html`<span class="tag closed">Assente</span>` : ''}</p>
-  <p class="mute">Il tuo codice per questo esperimento: <span class="idcode sm">${await expId(c.env, b.experiment_id, b.participant_id)}</span></p></div>`;
+const MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'], WDAYS = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+const dateBlock = (s: string) => html`<div class="tdate"><span>${WDAYS[new Date(s.slice(0, 10) + 'T12:00:00Z').getUTCDay()]}</span><b>${+s.slice(8, 10)}</b><span>${MONTHS[+s.slice(5, 7) - 1]}</span></div>`;
+
+/** Experiments this participant can see: open ones for their university or the whole network, plus the ones they booked. */
+const myExperiments = (c: Ctx, p: any) => all(c, `SELECT e.id,e.title,e.description,e.mode,e.duration_min,e.image_type,e.max_participants,e.location,
+      e.university, e.scope, (SELECT COUNT(*) FROM bookings b WHERE b.experiment_id=e.id AND b.status!='cancelled') n,
+      (SELECT MIN(s.start) FROM slots s WHERE s.experiment_id=e.id AND s.start>?2 AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.slot_id=s.id AND b.status!='cancelled')) next,
+      (SELECT b.status FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status!='cancelled') mine
+    FROM experiments e WHERE (e.status='open' AND (e.university=?3 OR e.scope='network') AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?1)))
+      OR EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') ORDER BY e.id DESC`, p.id, nowRome(), p.university);
+
+const expRow = (e: any, p: any) => html`<a class="xrow" href="/experiments/${e.id}">
+  ${e.image_type ? html`<img class="xicon" src="/img/exp/${e.id}" alt="">` : html`<span class="xicon ${e.mode === 'online' ? 'on' : 'in'}">${e.mode === 'online' ? ICON.online : ICON.place}</span>`}
+  <span class="xmain"><b>${e.title}</b>
+    <span class="xmeta">${e.mode === 'online' ? 'Online' : 'In presenza'} · ${e.duration_min} min${e.university !== p.university ? html` · ${uniName(e.university)}` : ''}</span>
+    <span class="xdesc">${e.description.split('\n')[0]}</span></span>
+  <span class="xside">${e.mine === 'booked' ? html`<span class="tag open">Prenotato</span>` : e.mine === 'done' ? html`<span class="tag">Completato</span>`
+    : html`${e.mode === 'in_person' ? (e.next ? html`<span class="xk">Primo orario libero</span><b>${fmtSlot(e.next).replace(', ore', ' ·')}</b>` : html`<span class="xk">Nessun orario libero</span>`) : html`<span class="xk">Quando vuoi</span>`}
+      ${e.max_participants ? html`<span class="xk">${Math.max(0, e.max_participants - e.n)} posti rimasti</span>` : ''}`}</span>
+  <span class="chev">${ICON.chev}</span></a>`;
 
 app.get('/home', async c => {
   const p = P(c);
-  const bs = await all(c, `SELECT b.*, e.title, e.location, s.start FROM bookings b JOIN experiments e ON e.id=b.experiment_id LEFT JOIN slots s ON s.id=b.slot_id
+  const bs = await all(c, `SELECT b.*, e.title, e.location, e.map_url, e.mode, e.duration_min, s.start FROM bookings b JOIN experiments e ON e.id=b.experiment_id LEFT JOIN slots s ON s.id=b.slot_id
     WHERE b.participant_id=? AND b.status!='cancelled' ORDER BY COALESCE(s.start,'9') , b.id`, p.id);
-  const up = bs.filter(b => b.status === 'booked'), past = bs.filter(b => b.status !== 'booked');
-  return pp(c, 'Home', html`<h1>La tua area</h1>
+  const up = bs.filter(b => b.status === 'booked'), past = bs.filter(b => b.status !== 'booked').reverse();
+  const appts = up.filter(b => b.start), online = up.filter(b => !b.start);
+  const qs = await all(c, `SELECT q.id,q.title,(SELECT MAX(created_at) FROM responses r WHERE r.questionnaire_id=q.id AND r.participant_id=?) last FROM questionnaires q WHERE q.active=1 ORDER BY q.title`, p.id);
+  const filled = qs.filter(q => q.last).length, todo = qs.find(q => !q.last);
+  const avail = (await myExperiments(c, p)).filter(e => !e.mine);
+  const code = async (b: any) => expId(c.env, b.experiment_id, b.participant_id);
+
+  return pp(c, 'Home', html`<div class="pagehead"><div><h1>La tua area</h1><p class="sub">${uniName(p.university)}${p.in_person ? ' · disponibile in presenza' : ' · solo online'}</p></div>
+    <a class="btn sec" href="/experiments">Tutti gli esperimenti</a></div>
   ${p.email_verified ? '' : html`<div class="notice"><b>Conferma il tuo indirizzo email.</b> Ti abbiamo inviato un link: aprilo per ricevere gli inviti ai nuovi esperimenti. Può arrivare con qualche ritardo.
     <form method="post" action="/profile/resend"><button class="small sec">Invia di nuovo il link</button></form></div>`}
-  <h2>Esperimenti prenotati</h2>${up.length ? await Promise.all(up.map(b => bookingCard(c, b))) : html`<div class="card"><p class="mute">Non hai prenotazioni.</p><a class="btn" href="/experiments">Guarda gli esperimenti disponibili</a></div>`}
-  <h2>Esperimenti svolti</h2>${past.length ? await Promise.all(past.map(b => bookingCard(c, b))) : html`<p class="mute">Ancora nessuno.</p>`}
-  <div class="card"><h2>Questionari</h2><p>Più ne compili, più esperimenti potremo proporti.</p><a class="btn sec" href="/questionnaires">Vai ai questionari</a></div>`);
+  <div class="dash"><div>
+    <h2 class="sec-t">Prossimo appuntamento</h2>
+    ${appts.length ? await Promise.all(appts.map(async (b, i) => html`<div class="ticket ${i ? 'slim' : ''}">${dateBlock(b.start)}
+        <div class="tbody"><p class="tt"><a href="/experiments/${b.experiment_id}">${b.title}</a></p>
+          <p class="tm">${ICON.clock} ore ${b.start.slice(11, 16)} · ${b.duration_min} min</p>
+          <p class="tm">${ICON.place} ${b.location} · <a href="${mapsUrl(b)}" target="_blank" rel="noopener">mappa</a></p>
+          ${i ? '' : html`<p class="tact"><a class="btn small sec" href="/bookings/${b.id}/event.ics">${ICON.cal} Aggiungi al calendario</a><a class="btn small sec" href="/experiments/${b.experiment_id}">Dettagli o disdetta</a></p>`}</div>
+        <div class="tstub"><span>Il tuo codice</span><b>${await code(b)}</b><small>Comunicalo all'arrivo</small></div></div>`))
+      : html`<div class="empty">${ICON.cal}<p><b>Nessun appuntamento in programma</b></p><p class="mute">${avail.length ? 'Ci sono esperimenti a cui puoi partecipare, qui sotto.' : 'Ti avviseremo via email quando ci sarà uno studio adatto a te.'}</p></div>`}
+    ${online.length ? html`<h2 class="sec-t">Da completare online</h2><div class="xlist">${await Promise.all(online.map(async b => html`<a class="xrow" href="/experiments/${b.experiment_id}"><span class="xicon on">${ICON.online}</span>
+      <span class="xmain"><b>${b.title}</b><span class="xmeta">Online · ${b.duration_min} min · codice ${await code(b)}</span></span><span class="xside"><span class="tag warn">Da fare</span></span><span class="chev">${ICON.chev}</span></a>`))}</div>` : ''}
+    <h2 class="sec-t">Esperimenti per te <span class="count">${avail.length}</span></h2>
+    ${avail.length ? html`<div class="xlist">${avail.slice(0, 4).map(e => expRow(e, p))}</div>${avail.length > 4 ? html`<p><a href="/experiments">Vedi tutti i ${avail.length} esperimenti</a></p>` : ''}`
+      : html`<div class="empty"><p class="mute">Al momento non ci sono altri esperimenti aperti per te.</p></div>`}
+  </div><aside>
+    <div class="panel"><h2 class="sec-t">Questionari</h2>
+      <div class="ringrow"><div class="ring" style="--p:${qs.length ? Math.round((100 * filled) / qs.length) : 0}"><b>${filled}/${qs.length}</b></div>
+        <p>${todo ? 'Più ne compili, più esperimenti potremo proporti.' : 'Li hai compilati tutti. Grazie!'}</p></div>
+      <ul class="qlist">${qs.map(q => html`<li class="${q.last ? 'done' : ''}"><span class="qmark">${q.last ? ICON.check : ''}</span><a href="/questionnaires/${q.id}">${q.title}</a><span class="qwhen">${q.last ? fmtDate(q.last) : 'da compilare'}</span></li>`)}</ul>
+      ${todo ? html`<a class="btn block" href="/questionnaires/${todo.id}">Compila il prossimo</a>` : ''}</div>
+    <div class="panel"><h2 class="sec-t">Il tuo storico</h2>
+      ${past.length ? html`<ol class="timeline">${await Promise.all(past.map(async b => html`<li class="${b.status}"><b><a href="/experiments/${b.experiment_id}">${b.title}</a></b>
+        <span>${b.start ? fmtSlot(b.start).split(',')[0] : 'Online'} · ${b.status === 'done' ? 'completato' : 'assente'} · <span class="nw">codice ${await code(b)}</span></span></li>`))}</ol>` : html`<p class="mute">Qui troverai gli esperimenti a cui hai partecipato.</p>`}</div>
+  </aside></div>`, { wide: true });
 });
 
 /** The participant's own appointment, for their own calendar. */
@@ -202,21 +258,15 @@ const visibleExperiment = (c: Ctx, id: number, p: any) => one(c, `SELECT e.* FRO
    OR (e.status='open' AND (e.university=?3 OR e.scope='network') AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?2))))`, id, p.id, p.university);
 
 app.get('/experiments', async c => {
-  const p = P(c), t = nowRome();
-  const es = await all(c, `SELECT e.id,e.title,e.description,e.mode,e.duration_min,e.image_type,e.max_participants,
-      e.university, e.scope, (SELECT COUNT(*) FROM bookings b WHERE b.experiment_id=e.id AND b.status!='cancelled') n,
-      (SELECT MIN(s.start) FROM slots s WHERE s.experiment_id=e.id AND s.start>?2 AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.slot_id=s.id AND b.status!='cancelled')) next,
-      EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') mine
-    FROM experiments e WHERE (e.status='open' AND (e.university=?3 OR e.scope='network') AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?1)))
-      OR EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') ORDER BY mine, e.id DESC`, p.id, t, p.university);
-  return pp(c, 'Esperimenti', html`<h1>Esperimenti</h1>${es.length ? html`<div class="grid">${es.map(e => html`<div class="card expcard">
-    ${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : html`<div class="cover ph" aria-hidden="true">${e.title.slice(0, 1).toUpperCase()}</div>`}
-    <div class="body"><h3>${e.title}</h3>
-    <p>${e.mine ? html`<span class="tag open">Prenotato</span>` : ''}<span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">${e.duration_min} min</span>${e.university !== p.university ? html`<span class="tag warn">${uniName(e.university)}</span>` : ''}</p>
-    <p class="mute">${e.description.slice(0, 110)}${e.description.length > 110 ? '…' : ''}</p>
-    ${e.mine ? '' : html`<p class="hint">${e.mode === 'in_person' ? (e.next ? html`Prossimo orario libero: <b>${fmtSlot(e.next)}</b>` : 'Nessun orario libero al momento') : ''}${e.max_participants ? html`${e.mode === 'in_person' ? html`<br>` : ''}Posti rimasti: <b>${Math.max(0, e.max_participants - e.n)}</b>` : ''}</p>`}
-    <a class="btn ${e.mine ? 'sec' : ''}" href="/experiments/${e.id}">${e.mine ? 'Vedi la prenotazione' : 'Dettagli'}</a></div></div>`)}</div>`
-    : html`<div class="card"><p>Al momento non ci sono esperimenti aperti.</p><p class="mute">Ti avviseremo via email quando ce ne sarà uno adatto a te. Nel frattempo puoi <a href="/questionnaires">compilare i questionari</a>.</p></div>`}`);
+  const p = P(c), m = c.req.query('m') || '', es = (await myExperiments(c, p)).filter(e => e.mine !== 'done' && e.mine !== 'noshow');
+  const shown = es.filter(e => !m || e.mode === m), mine = shown.filter(e => e.mine === 'booked'), rest = shown.filter(e => e.mine !== 'booked');
+  const chip = (v: string, label: string) => html`<a href="/experiments${v ? '?m=' + v : ''}" ${m === v ? raw('aria-current="true"') : ''}>${label} <span>${es.filter(e => !v || e.mode === v).length}</span></a>`;
+  return pp(c, 'Esperimenti', html`<div class="pagehead"><div><h1>Esperimenti</h1><p class="sub">Quelli della tua università e quelli online aperti a tutta la rete Circle U.</p></div>
+    <div class="chips">${chip('', 'Tutti')}${chip('in_person', 'In presenza')}${chip('online', 'Online')}</div></div>
+  ${mine.length ? html`<h2 class="sec-t">Le tue prenotazioni</h2><div class="xlist">${mine.map(e => expRow(e, p))}</div>` : ''}
+  <h2 class="sec-t">Disponibili <span class="count">${rest.length}</span></h2>
+  ${rest.length ? html`<div class="xlist">${rest.map(e => expRow(e, p))}</div>`
+    : html`<div class="empty"><p><b>Al momento non ci sono esperimenti aperti${m ? ' di questo tipo' : ''}.</b></p><p class="mute">Ti avviseremo via email quando ce ne sarà uno adatto a te. Nel frattempo puoi <a href="/questionnaires">compilare i questionari</a>.</p></div>`}`, { wide: true });
 });
 
 app.get('/experiments/:id', async c => {

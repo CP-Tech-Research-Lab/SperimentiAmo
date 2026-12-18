@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { html, raw } from 'hono/html';
-import { page, questionnaireForm } from './ui';
+import { page, questionnaireForm, ICON } from './ui';
+import { MAP_W, MAP_H, mapXY } from './europe';
 import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDay, fmtDate, rateLimit, ipLimit, safeEqual, createSession, loadSession, destroySession, SIGN, origin,
   expId, evalFilter, expMeta, syncCapacity, activeBookings, OPS, csvCell, Filter, UNIVERSITIES, uniName, homeUni, mapsUrl, calToken } from './lib';
 import { parseQuestionnaire, ParseError, itemsOf, Definition } from './qparse';
@@ -53,22 +54,26 @@ app.get('/', async c => {
     if (addCond) { u.delete('c_score'); u.delete('c_op'); u.delete('c_value'); for (const [a2, b2, c2] of addCond) { u.append('c_score', a2); u.append('c_op', b2); u.append('c_value', String(c2)); } } return '/admin?' + u.toString(); };
 
   // Per questionnaire: how many of the matching people filled it, and how their main score is distributed.
+  const RAMP = ['#b9d4f4', '#7fb0ea', '#3f88dd', '#1a5fb4', '#0d3f7d'];
   const qCards = qs.map(q => {
     const main = q.def.scores.find(s => s.name === 'totale') || q.def.scores[0];
     const vals = matched.map(p => latest.get(p.id)?.get(q.id)).filter(Boolean).map(s => (main ? s[main.name] : null));
     const nums = vals.filter(v => v !== null && v !== undefined) as number[];
-    let hist: any = '';
+    let hist: any = html`<p class="mute small">Nessuna compilazione tra le persone selezionate.</p>`;
     if (main && nums.length) {
-      const lo = Math.min(...nums), hi = Math.max(...nums), nb = Math.min(12, Math.max(1, Math.round(hi - lo) + 1)), w = (hi - lo) / nb || 1;
+      const lo = Math.min(...nums), hi = Math.max(...nums), nb = Math.min(14, Math.max(1, Math.round(hi - lo) + 1)), w = (hi - lo + 1) / nb;
       const bins = Array(nb).fill(0); for (const v of nums) bins[Math.min(nb - 1, Math.floor((v - lo) / w))]++;
-      const top = Math.max(...bins);
-      hist = html`<div class="hist" role="img" aria-label="Distribuzione del punteggio ${main.name}">${bins.map((n, i) => html`<div title="${Math.round(lo + i * w)}–${Math.round(lo + (i + 1) * w)}: ${n} persone"><i style="height:${Math.round((100 * n) / top)}%"></i></div>`)}</div>
-        <div class="histaxis"><span>${lo}</span><span>${main.name}</span><span>${hi}</span></div>`;
+      const top = Math.max(...bins), sorted = [...nums].sort((x, y) => x - y), med = sorted[Math.floor(sorted.length / 2)];
+      const range = (i: number) => { const f = Math.ceil(lo + i * w), t = Math.ceil(lo + (i + 1) * w) - 1; return f >= t ? `${f}` : `${f}–${t}`; };
+      hist = html`<div class="hist" role="img" aria-label="Distribuzione del punteggio ${main.name}: da ${lo} a ${hi}, mediana ${med}"><span class="ymax">${top}</span>
+        ${bins.map((n, i) => html`<div data-tip="Punteggio ${range(i)}: ${n} ${n === 1 ? 'persona' : 'persone'}"><i style="height:${(100 * n) / top}%"></i></div>`)}</div>
+        <div class="histaxis"><span>${lo}</span><span>punteggio ${main.name} · mediana <b>${med}</b></span><span>${hi}</span></div>`;
     }
-    const bands = (q.def.bands || []).filter(bd => bd.score === main?.name);
-    return html`<div class="card"><h3>${q.title}</h3><p><b>${vals.length}</b> <span class="mute">su ${matched.length} lo hanno compilato</span></p>${hist}
-      ${bands.length ? html`<div class="bands">${bands.map(bd => { const n = nums.filter(v => v >= bd.min && v <= bd.max).length; return html`<a href="${link({}, [[`${q.id}|${main!.name}`, '>=', bd.min], [`${q.id}|${main!.name}`, '<=', bd.max]])}" title="Filtra su questa fascia">
-        <span>${bd.label} <small class="mute">(${bd.min}–${bd.max})</small></span><b>${n}</b></a>`; })}</div>` : ''}</div>`;
+    const bands = (q.def.bands || []).filter(bd => bd.score === main?.name).map((bd, i) => ({ ...bd, n: nums.filter(v => v >= bd.min && v <= bd.max).length, color: RAMP[Math.min(i, RAMP.length - 1)] }));
+    const bl = (bd: any) => link({}, [[`${q.id}|${main!.name}`, '>=', bd.min], [`${q.id}|${main!.name}`, '<=', bd.max]]);
+    return html`<section class="panel qstat"><header><h3>${q.title}</h3><p><b>${vals.length}</b> compilazioni <span class="mute">· ${matched.length ? Math.round((100 * vals.length) / matched.length) : 0}% di ${matched.length}</span></p></header>${hist}
+      ${bands.length && nums.length ? html`<h4>Fasce di punteggio</h4><div class="stack">${bands.filter(bd => bd.n).map(bd => html`<a href="${bl(bd)}" style="flex:${bd.n};background:${bd.color}" data-tip="${bd.label} (${bd.min}–${bd.max}): ${bd.n} persone" aria-label="${bd.label}: ${bd.n}"></a>`)}</div>
+        <ul class="legend">${bands.map(bd => html`<li><a href="${bl(bd)}" title="Filtra su questa fascia"><i style="background:${bd.color}"></i><span>${bd.label} <small>${bd.min}–${bd.max}</small></span><b>${bd.n}</b></a></li>`)}</ul>` : ''}</section>`;
   });
 
   const s = await one(c, `SELECT (SELECT COUNT(*) FROM mail_jobs WHERE status IN ('pending','leased')) mq, (SELECT COUNT(*) FROM mail_jobs WHERE status='failed') mf, (SELECT value FROM settings WHERE key='agent_last_seen') seen`);
@@ -78,34 +83,54 @@ app.get('/', async c => {
   const condRows: any[] = [...conds, null, null, null].slice(0, Math.max(conds.length + 1, 2));
   const filtered = fUni || fInp || fVer || conds.length;
 
-  return ap(c, 'Prospetto', html`<link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><h1>Prospetto degli iscritti</h1>
-  <div class="split"><form method="get" action="/admin" class="card"><h2>Chi stai cercando?</h2>
-      <label for="f_uni">Università</label><select id="f_uni" name="uni"><option value="">Tutta la rete Circle U.</option>${UNIVERSITIES.map(u => html`<option value="${u.id}" ${u.id === fUni ? 'selected' : ''}>${u.name}</option>`)}</select>
-      <label class="inline"><input type="checkbox" name="inp" value="1" ${fInp ? 'checked' : ''}> Disponibili in presenza</label>
-      <label class="inline"><input type="checkbox" name="ver" value="1" ${fVer ? 'checked' : ''}> Con email confermata (raggiungibili con un invito)</label>
-      <label>Soglie sui punteggi</label>
+  // Map: one circle per university. Filled = people matching the filters, outline = everyone enrolled there.
+  const maxR = Math.max(1, ...perUni.map(u => u.total)), rad = (n: number) => (n ? 5 + 21 * Math.sqrt(n / maxR) : 0);
+  const LBL: Record<string, [number, number, string]> = { pisa: [0, 1, 'middle'], paris: [-1, 0, 'end'], london: [-1, 0, 'end'], louvain: [1, 0, 'start'], berlin: [1, 0, 'start'], aarhus: [1, 0, 'start'], oslo: [1, 0, 'start'], vienna: [1, 0, 'start'], belgrade: [1, 0, 'start'] };
+  const ranked = [...perUni].sort((x, y) => y.match - x.match || y.total - x.total);
+  const pct = (n: number, d: number) => (d ? Math.round((100 * n) / d) : 0);
+  const inp = matched.filter(p => p.in_person).length, ver = matched.filter(p => p.email_verified).length, both = matched.filter(p => p.in_person && p.email_verified).length;
+  const chips = [fUni ? ['Università: ' + uniName(fUni), link({ uni: null })] : null, fInp ? ['Disponibili in presenza', link({ inp: null })] : null, fVer ? ['Email confermata', link({ ver: null })] : null,
+    ...conds.map((cd, i) => [`${scoreOpts.find(o => o.v === `${cd.qid}|${cd.score}`)?.label || cd.score} ${cd.op} ${cd.value}`, link({}, conds.filter((_, j) => j !== i).map(x => [`${x.qid}|${x.score}`, x.op, x.value] as [string, string, number]))])].filter(Boolean) as string[][];
+
+  return ap(c, 'Prospetto', html`<div class="pagehead"><div><h1>Prospetto degli iscritti</h1><p class="sub">Quante persone potrebbero partecipare a uno studio, in base a sede, disponibilità e punteggi.</p></div>
+    <a class="btn" href="/admin/experiments/new">Nuovo esperimento</a></div>
+  <form method="get" action="/admin" class="filterbar"><div class="fb-col"><label for="f_uni">Università</label><select id="f_uni" name="uni"><option value="">Tutta la rete Circle U.</option>${UNIVERSITIES.map(u => html`<option value="${u.id}" ${u.id === fUni ? 'selected' : ''}>${u.name}</option>`)}</select>
+      <div class="toggles"><label class="toggle"><input type="checkbox" name="inp" value="1" ${fInp ? 'checked' : ''}><span>In presenza</span></label><label class="toggle"><input type="checkbox" name="ver" value="1" ${fVer ? 'checked' : ''}><span>Email confermata</span></label></div></div>
+    <div class="fb-col grow"><label>Soglie sui punteggi <small>vale l'ultima compilazione; chi non ha compilato non viene contato</small></label>
       ${condRows.map(cd => html`<div class="condrow"><select name="c_score" aria-label="Punteggio"><option value="">${cd ? '— rimuovi —' : 'Aggiungi una soglia…'}</option>${scoreOpts.map(o => html`<option value="${o.v}" ${cd && `${cd.qid}|${cd.score}` === o.v ? 'selected' : ''}>${o.label}</option>`)}</select>
-        <select name="c_op" aria-label="Confronto">${Object.keys(OPS).map(o => html`<option ${cd?.op === o ? 'selected' : ''}>${o}</option>`)}</select><input type="number" step="any" name="c_value" aria-label="Valore" placeholder="valore" value="${cd?.value ?? ''}"></div>`)}
-      <p class="hint">Vale l'ultima compilazione di ogni questionario. Chi non ha compilato un questionario usato in una soglia non viene contato.</p>
-      <div class="actions"><button>Aggiorna</button>${filtered ? html`<a class="btn sec" href="/admin">Azzera i filtri</a>` : ''}</div></form>
-    <div><div class="card bignum"><b>${matched.length}</b><span>${filtered ? 'persone corrispondono ai filtri' : 'iscritti in totale'}</span><small>su ${pool.length} ${fUni ? 'iscritti a ' + uniName(fUni) : 'iscritti nella rete'}</small>
-        <div class="meter"><i style="width:${pool.length ? Math.round((100 * matched.length) / pool.length) : 0}%"></i></div>
-        <p class="hint">${matched.filter(p => p.in_person).length} disponibili in presenza · ${matched.filter(p => p.email_verified).length} con email confermata</p></div>
-      <div class="card"><h3>Per università</h3><table class="unitable">${perUni.map(u => html`<tr><td><a href="${link({ uni: u.id === fUni ? null : u.id })}" ${u.id === fUni ? raw('aria-current="true"') : ''}>${u.name}</a>${u.home ? html` <span class="tag">la tua</span>` : ''}</td>
-        <td class="barcell"><div class="unibar"><i style="width:${(100 * u.total) / maxUni}%"></i><b style="width:${(100 * u.match) / maxUni}%"></b></div></td><td class="num"><b>${u.match}</b>${filtered ? html`<span class="mute"> / ${u.total}</span>` : ''}</td></tr>`)}</table></div></div></div>
-  <h2>Mappa della rete Circle U.</h2><div class="card mapcard"><div id="map" data-points="${JSON.stringify(perUni.map(u => ({ name: u.name, lat: u.lat, lon: u.lon, total: u.total, match: u.match, home: u.home })))}"></div>
-    <p class="hint">Il numero su ogni sede indica quante persone corrispondono ai filtri. La tua sede è in arancione. Gli esperimenti in presenza restano locali; quelli online possono essere aperti a tutta la rete.</p></div>
-  <h2>Questionari ${filtered ? 'tra chi corrisponde ai filtri' : ''}</h2>
-  ${qCards.length ? html`<div class="grid">${qCards}</div>` : html`<div class="card"><p class="mute">Nessun questionario attivo.</p></div>`}
-  <h2>Prossime sessioni</h2>
-  ${up.length ? html`<div class="tablewrap"><table class="stack"><tr><th>Quando</th><th>Esperimento</th><th>Dove</th><th>Codice partecipante</th></tr>${await Promise.all(up.map(async b => html`<tr><td><b>${fmtSlot(b.start)}</b></td>
-    <td><a href="/admin/experiments/${b.experiment_id}?tab=partecipanti">${b.title}</a></td><td data-l="Dove">${b.location}</td><td data-l="Codice"><span class="idcode sm">${await expId(c.env, b.experiment_id, b.participant_id)}</span></td></tr>`))}</table></div>`
-    : html`<div class="card"><p class="mute">Nessuna sessione prenotata.</p></div>`}
-  <p class="hint">Tutte le sessioni nel tuo calendario: <a href="/cal/all/${await calToken(c.env, 'all')}.ics">indirizzo del calendario (.ics)</a></p>
-  <h2>Invio email</h2>
-  <div class="card"><p>${age === null ? html`<span class="tag closed">Agente mai collegato</span>` : age < 300 ? html`<span class="tag open">Agente collegato</span>` : html`<span class="tag warn">Agente non collegato da ${Math.round(age / 60)} min</span>`}
-    <b>${s.mq}</b> email in coda${s.mf ? html` · ${s.mf} non inviabili` : ''}</p><p class="mute">Le email restano in coda finché il server dell'Università non torna collegato.</p></div>
-  <script src="/vendor/leaflet/leaflet.js" defer></script><script src="/map.js" defer></script>`, { wide: true });
+        <select name="c_op" aria-label="Confronto">${Object.keys(OPS).map(o => html`<option ${cd?.op === o ? 'selected' : ''}>${o}</option>`)}</select><input type="number" step="any" name="c_value" aria-label="Valore" placeholder="valore" value="${cd?.value ?? ''}"></div>`)}</div>
+    <div class="fb-col end"><button>Applica</button></div></form>
+  ${chips.length ? html`<p class="activechips">${chips.map(([t, href]) => html`<a href="${href}" title="Rimuovi questo filtro">${t} <span aria-hidden="true">×</span></a>`)}<a class="clear" href="/admin">Azzera tutto</a></p>` : ''}
+
+  <div class="kpis"><div class="kpi hero"><span>${filtered ? 'Corrispondono ai filtri' : 'Iscritti'}</span><b>${matched.length}</b><small>${filtered ? html`${pct(matched.length, ps.length)}% dei ${ps.length} iscritti nella rete` : html`in ${perUni.filter(u => u.total).length} università`}</small></div>
+    <div class="kpi"><span>Disponibili in presenza</span><b>${inp}</b><small>${pct(inp, matched.length)}% della selezione</small></div>
+    <div class="kpi"><span>Raggiungibili via email</span><b>${ver}</b><small>${pct(ver, matched.length)}% ha confermato l'indirizzo</small></div>
+    <div class="kpi"><span>Invitabili in presenza</span><b>${both}</b><small>in presenza e con email confermata</small></div></div>
+
+  <div class="cols stretch"><section class="panel"><header><h3>Rete Circle U.</h3><p class="mapkey"><span><i class="k1"></i>${filtered ? 'corrispondono' : 'iscritti'}</span>${filtered ? html`<span><i class="k2"></i>tutti gli iscritti della sede</span>` : ''}<span><i class="k3"></i>la tua sede</span></p></header>
+      <div class="map"><img src="/europe.svg" alt="" width="${MAP_W}" height="${MAP_H}"><svg viewBox="0 0 ${MAP_W} ${MAP_H}" role="img" aria-label="Mappa delle università della rete con il numero di persone per sede">
+        ${[...perUni].sort((x, y) => y.total - x.total).map(u => { const [x, y] = mapXY(u.lat, u.lon), r = rad(u.match), rt = rad(u.total), [dx, dy, anchor] = LBL[u.id] || [1, 0, 'start'], off = Math.max(r, filtered ? rt : 0, 5) + 5;
+          return html`<a href="${link({ uni: u.id === fUni ? null : u.id })}" data-tip="${u.name}: ${u.match}${filtered ? ` su ${u.total} iscritti` : ' iscritti'}">
+            ${filtered ? html`<circle class="tot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rt.toFixed(1)}"/>` : ''}<circle class="dot ${u.home ? 'home' : ''}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${Math.max(r, 3).toFixed(1)}"/>
+            <text x="${(x + dx * off).toFixed(1)}" y="${(y + (dy ? off + 11 : 4)).toFixed(1)}" text-anchor="${anchor}">${u.city} <tspan>${u.match}</tspan></text></a>`; })}</svg></div>
+      <p class="mute small">Gli esperimenti in presenza restano locali; quelli online possono essere aperti a tutta la rete.</p></section>
+    <section class="panel"><header><h3>Per università</h3><p class="mute small">${filtered ? 'Persone che corrispondono, sul totale della sede' : 'Iscritti per sede'}</p></header>
+      <ul class="rank">${ranked.map(u => html`<li><a href="${link({ uni: u.id === fUni ? null : u.id })}" ${u.id === fUni ? raw('aria-current="true"') : ''} data-tip="${u.name}: ${u.match}${filtered ? ` su ${u.total}` : ''}">
+        <span class="rn">${u.name}${u.home ? html`<em>la tua</em>` : ''}</span><span class="rv"><b>${u.match}</b>${filtered ? html`<small>/ ${u.total}</small>` : ''}</span>
+        <span class="rb"><i style="width:${(100 * u.total) / maxUni}%"></i><b style="width:${(100 * u.match) / maxUni}%"></b></span></a></li>`)}</ul></section></div>
+
+  <h2 class="sec-t">Questionari ${filtered ? html`<span class="mute">· tra le ${matched.length} persone selezionate</span>` : ''}</h2>
+  ${qCards.length ? html`<div class="cols even">${qCards}</div>` : html`<div class="empty"><p class="mute">Nessun questionario attivo.</p></div>`}
+
+  <div class="cols"><section><h2 class="sec-t">Prossime sessioni</h2>
+  ${up.length ? html`<div class="tablewrap"><table class="stack"><tr><th>Quando</th><th>Esperimento</th><th>Codice</th></tr>${await Promise.all(up.map(async b => html`<tr><td><b>${fmtSlot(b.start)}</b></td>
+    <td><a href="/admin/experiments/${b.experiment_id}?tab=partecipanti">${b.title}</a><br><span class="mute small">${b.location}</span></td><td data-l="Codice"><span class="idcode sm">${await expId(c.env, b.experiment_id, b.participant_id)}</span></td></tr>`))}</table></div>`
+    : html`<div class="empty"><p class="mute">Nessuna sessione prenotata.</p></div>`}</section>
+  <section><h2 class="sec-t">Servizi</h2>
+    <div class="panel svc"><p><span class="led ${age !== null && age < 300 ? 'ok' : 'off'}"></span><b>Invio email</b> ${age === null ? 'agente mai collegato' : age < 300 ? 'agente collegato' : `agente non collegato da ${Math.round(age / 60)} min`}</p>
+      <p class="mute small"><b>${s.mq}</b> email in coda${s.mf ? html` · ${s.mf} non inviabili` : ''}. Restano in coda finché il server dell'Università non è collegato.</p></div>
+    <div class="panel svc"><p>${ICON.cal} <b>Calendario</b> tutte le sessioni</p><p class="mute small">Aggiungilo in Google Calendar da “Altri calendari → Da URL”.</p>
+      <input type="text" readonly data-select value="${origin(c)}/cal/all/${await calToken(c.env, 'all')}.ics" aria-label="Indirizzo del calendario"></div></section></div>`, { wide: true });
 });
 app.get('/settings', async c => {
   const s = await one(c, "SELECT value FROM settings WHERE key='privacy_text'");

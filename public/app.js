@@ -10,6 +10,18 @@
     if (msg && !confirm(msg)) ev.preventDefault();
   }, true);
 
+  // Small explanations that follow the pointer over chart marks.
+  var tip = null;
+  document.addEventListener('mousemove', function (ev) {
+    var t = ev.target.closest && ev.target.closest('[data-tip]');
+    if (!t) { if (tip) tip.hidden = true; return; }
+    if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; document.body.appendChild(tip); }
+    tip.textContent = t.dataset.tip; tip.hidden = false;
+    var w = tip.offsetWidth, x = Math.min(window.innerWidth - w - 8, Math.max(8, ev.clientX + 14)), y = ev.clientY + 18;
+    if (y + tip.offsetHeight > window.innerHeight - 8) y = ev.clientY - tip.offsetHeight - 10;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  });
+
   // Fields meant to be copied select themselves when clicked.
   document.querySelectorAll('[data-select]').forEach(function (i) { i.addEventListener('focus', function () { i.select(); }); });
 

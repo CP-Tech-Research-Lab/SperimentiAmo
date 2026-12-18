@@ -2,9 +2,9 @@ import { html, raw } from 'hono/html';
 import type { Ctx } from './lib';
 import type { Definition, Item } from './qparse';
 
-const LOGO = raw(`<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#fff"/><path d="M13 6h6v2h-1v6.2l5.6 9.3A2.3 2.3 0 0 1 21.6 27H10.4a2.3 2.3 0 0 1-2-3.5L14 14.200V8h-1z" fill="none" stroke="#0b4f8a" stroke-width="2" stroke-linejoin="round"/><path d="M11.300 21h9.400l1.500 2.600a.9.9 0 0 1-.8 1.400H10.600a.9.9 0 0 1-.8-1.400z" fill="#e4572e"/></svg>`);
+const LOGO = raw(`<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#eaf2fb"/><path d="M13 6h6v2h-1v6.2l5.6 9.3A2.3 2.3 0 0 1 21.6 27H10.4a2.3 2.3 0 0 1-2-3.5L14 14.200V8h-1z" fill="none" stroke="#0b4f8a" stroke-width="2" stroke-linejoin="round"/><path d="M11.300 21h9.400l1.500 2.600a.9.9 0 0 1-.8 1.400H10.600a.9.9 0 0 1-.8-1.400z" fill="#e4572e"/></svg>`);
 
-export function page(c: Ctx, title: string, body: any, opts: { area?: 'public' | 'participant' | 'admin'; flash?: string; error?: string; status?: number; wide?: boolean } = {}) {
+export function page(c: Ctx, title: string, body: any, opts: { area?: 'public' | 'participant' | 'admin'; flash?: string; error?: string; status?: number; wide?: boolean; bleed?: boolean } = {}) {
   const area = opts.area || 'public', path = new URL(c.req.url).pathname;
   const link = (href: string, label: string, exact = false) => html`<a href="${href}" ${(exact ? path === href : path.startsWith(href)) ? raw('aria-current="page"') : ''}>${label}</a>`;
   const nav = area === 'participant' ? html`${link('/home', 'Home')}${link('/experiments', 'Esperimenti')}${link('/questionnaires', 'Questionari')}${link('/profile', 'Profilo')}
@@ -16,8 +16,8 @@ export function page(c: Ctx, title: string, body: any, opts: { area?: 'public' |
   const flash = opts.flash || q.get('ok'), error = opts.error || q.get('err');
   return c.html(html`<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} · SperimentiAmo</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>
-<header><a class="brand" href="${area === 'admin' ? '/admin' : area === 'participant' ? '/home' : '/'}">${LOGO}<span>Sperimenti<b>Amo</b></span>${area === 'admin' ? html`<small>admin</small>` : ''}</a><nav>${nav}</nav></header>
-<main class="${opts.wide ? 'wide' : ''}">${flash ? html`<p class="flash" role="status">${flash}</p>` : ''}${error ? html`<p class="flash err" role="alert">${error}</p>` : ''}${body}</main>
+<header><div class="bar"><a class="brand" href="${area === 'admin' ? '/admin' : area === 'participant' ? '/home' : '/'}">${LOGO}<span>Sperimenti<b>Amo</b></span>${area === 'admin' ? html`<small>admin</small>` : ''}</a><nav>${nav}</nav></div></header>
+<main class="${opts.bleed ? 'bleed' : opts.wide ? 'wide' : ''}">${flash ? html`<p class="flash" role="status">${flash}</p>` : ''}${error ? html`<p class="flash err" role="alert">${error}</p>` : ''}${body}</main>
 <footer>SperimentiAmo · un progetto di ricerca dell'Università di Pisa</footer></body></html>`, (opts.status || 200) as any);
 }
 
@@ -51,3 +51,18 @@ export function questionnaireForm(def: Definition, action: string | null, prev: 
   const inner = html`${def.intro ? html`<p class="intro">${nl2br(def.intro)}</p>` : ''}${out}`;
   return action ? html`<form method="post" action="${action}" class="qform" data-draft="${draftKey}"><div class="qprogress" aria-live="polite"><div class="bar"><i></i></div><span></span></div>${inner}<button>Invia le risposte</button></form>` : html`<div class="qform">${inner}</div>`;
 }
+
+// Small line icons (inline, no external files).
+const ic = (d: string) => raw(`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`);
+export const ICON = {
+  place: ic('<path d="M12 21s-6.5-5.6-6.5-10.500a6.500 6.500 0 0 1 13 0C18.500 15.400 12 21 12 21z"/><circle cx="12" cy="10.500" r="2.300"/>'),
+  online: ic('<rect x="3" y="4.500" width="18" height="12" rx="2"/><path d="M8.500 20h7M12 16.500V20"/>'),
+  clock: ic('<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'),
+  cal: ic('<rect x="3.500" y="5" width="17" height="15" rx="2"/><path d="M3.500 9.500h17M8 3v4M16 3v4"/>'),
+  check: ic('<path d="M5 12.500l4.500 4.500L19 7.500"/>'),
+  chev: ic('<path d="M9 6l6 6-6 6"/>'),
+  lock: ic('<rect x="5" y="10.500" width="14" height="10" rx="2"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500"/>'),
+  people: ic('<circle cx="9" cy="8.500" r="3.200"/><path d="M3 19.500c.5-3.300 2.900-5 6-5s5.500 1.700 6 5"/><path d="M16 5.600a3.200 3.200 0 0 1 0 5.800M17.500 14.800c2 .6 3.200 2.200 3.500 4.700"/>'),
+  doc: ic('<path d="M7 3.500h7l4 4V20a.5.5 0 0 1-.5.5h-10.500a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.500v4h4M9.500 12.500h5M9.500 16h5"/>'),
+  mail: ic('<rect x="3" y="5.500" width="18" height="13" rx="2"/><path d="M3.500 7l8.500 6 8.500-6"/>'),
+};

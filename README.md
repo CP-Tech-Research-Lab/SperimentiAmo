@@ -125,7 +125,9 @@ with: code `DEMO2026`, password `sperimentiamo-demo`.
   `pisa`). In-person experiments are local; online ones can be opened to the whole network. In this version
   the network is simulated inside one site.
 - The admin landing page counts who matches a set of filters (university, in-person, score thresholds),
-  per university and on a map (Leaflet, in `public/vendor`; map tiles come from openstreetmap.org).
+  per university and on a map. The map is drawn by the site itself (`public/europe.svg`, generated from
+  Natural Earth public-domain outlines): no outside map service is contacted. The typeface (Inter, OFL) is
+  bundled in `public/fonts`.
 - An experiment's place links to Google Maps (a pasted link, or a search for the written address).
 - Calendar: bookings stay on the site. Experimenters subscribe to a private `.ics` address per experiment
   (or one for all sessions) from Google Calendar; events carry the per-experiment code, never names.

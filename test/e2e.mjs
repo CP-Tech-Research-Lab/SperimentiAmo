@@ -110,7 +110,7 @@ agent(); mails = outbox(); assert.equal(mails.length, 1); assert.match(mails[0],
 assert.equal((await P3.get('/home')).status, 302);
 assert.match((await P1b.post('/profile/delete', { current: 'nuova-password-1' })).loc, /Account eliminato/);
 agent();
-assert.match((await A.get('/admin')).text, /<b>1<\/b><span>iscritti/);
+assert.match((await A.get('/admin')).text, /<span>Iscritti<\/span><b>1<\/b>/);
 assert.equal(execFileSync('python3', ['-c', `import sqlite3;print(sqlite3.connect('${AGENT}/emails.db').execute('select group_concat(email) from emails').fetchone()[0])`], { encoding: 'utf8' }).trim(), 'due@example.org');
 step('recovery by encrypted email, duplicate email blocked, account deletion removes the address');
 // floods: per-address cap, then the address list can be rebuilt from the private key alone
