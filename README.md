@@ -94,8 +94,11 @@ Questionnaires are text files uploaded from the admin page (examples in `questio
 
     @score totale = sum(1-3, 5)
     @score media = mean(1, 2)
+    @band totale 0-3 = Basso
+    @band totale 4-8 = Alto
 
-Consecutive items with the same text before ` | ` are shown together as one question with several
+`@band` names ranges of a score; the admin overview counts people in each range. Participants never
+see them. Consecutive items with the same text before ` | ` are shown together as one question with several
 ratings (see `lsas.md`). Editing a questionnaire creates a new version; answers stay tied to the version they were given on.
 Scores can only be sums or means, so instruments with algorithmic scoring (e.g. PSQI components)
 can be collected but not scored here.
@@ -108,3 +111,22 @@ can be collected but not scored here.
 End-to-end: start a server on a throwaway data folder (`SPERIMENTIAMO_DATA=<dir> npm start`, with
 `ADMIN_PASSWORD=localadmin` in its `secrets.env`), then
 `node test/e2e.mjs http://127.0.0.1:<port> <dir with agent.py, private_key.pem, config.env>`.
+
+## Demo data
+
+`npm run demo` fills the database with fictitious participants (spread over the Circle U. universities),
+questionnaire answers, experiments and bookings; `npm run demo -- --clear` removes them. Everything it
+creates is marked `demo=1`, real records are not touched. It also creates one participant you can log in
+with: code `DEMO2026`, password `sperimentiamo-demo`.
+
+## Network of universities, maps, calendar
+
+- Every participant and experiment belongs to a university (`HOME_UNIVERSITY` in `secrets.env`, default
+  `pisa`). In-person experiments are local; online ones can be opened to the whole network. In this version
+  the network is simulated inside one site.
+- The admin landing page counts who matches a set of filters (university, in-person, score thresholds),
+  per university and on a map (Leaflet, in `public/vendor`; map tiles come from openstreetmap.org).
+- An experiment's place links to Google Maps (a pasted link, or a search for the written address).
+- Calendar: bookings stay on the site. Experimenters subscribe to a private `.ics` address per experiment
+  (or one for all sessions) from Google Calendar; events carry the per-experiment code, never names.
+  Participants get "add to Google Calendar" and `.ics` buttons for their own booking.

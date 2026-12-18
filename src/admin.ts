@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { html, raw } from 'hono/html';
 import { page, questionnaireForm } from './ui';
 import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDay, fmtDate, rateLimit, ipLimit, safeEqual, createSession, loadSession, destroySession, SIGN, origin,
-  expId, evalFilter, expMeta, syncCapacity, activeBookings, OPS, csvCell, Filter } from './lib';
+  expId, evalFilter, expMeta, syncCapacity, activeBookings, OPS, csvCell, Filter, UNIVERSITIES, uniName, homeUni, mapsUrl, calToken } from './lib';
 import { parseQuestionnaire, ParseError, itemsOf, Definition } from './qparse';
 
 const app = new Hono<{ Bindings: Env; Variables: any }>();
@@ -30,25 +30,82 @@ async function mailMany(c: Ctx, pids: number[], subject: string, body: string) {
     await c.env.DB.batch(pids.slice(i, i + 80).map(p => c.env.DB.prepare("INSERT INTO mail_jobs(kind,participant_id,payload,created_at) VALUES('mail',?,?,?)").bind(p, payload, t)));
 }
 
-// ---------- dashboard ----------
+// ---------- overview: who is in the pool, and how many would match ----------
 app.get('/', async c => {
-  const s = await one(c, `SELECT (SELECT COUNT(*) FROM participants WHERE status='active') p, (SELECT COUNT(*) FROM participants WHERE status='active' AND email_verified=1) v,
-    (SELECT COUNT(*) FROM participants WHERE status='active' AND in_person=1) ip, (SELECT COUNT(*) FROM responses) r, (SELECT COUNT(*) FROM experiments WHERE status='open') eo,
-    (SELECT COUNT(*) FROM mail_jobs WHERE status IN ('pending','leased')) mq, (SELECT COUNT(*) FROM mail_jobs WHERE status='failed') mf,
-    (SELECT value FROM settings WHERE key='agent_last_seen') seen`);
+  const url = new URL(c.req.url), sp = url.searchParams, home = homeUni(c.env);
+  const fUni = UNIVERSITIES.some(u => u.id === sp.get('uni')) ? sp.get('uni')! : '', fInp = sp.get('inp') === '1', fVer = sp.get('ver') === '1';
+  const sc = sp.getAll('c_score'), op = sp.getAll('c_op'), val = sp.getAll('c_value'), conds: { qid: number; score: string; op: string; value: number }[] = [];
+  sc.forEach((x, i) => { const [qid, score] = x.split('|'); if (qid && score && OPS[op[i]] && val[i] !== '' && val[i] !== undefined && isFinite(+val[i])) conds.push({ qid: +qid, score, op: op[i], value: +val[i] }); });
+  const qs = (await all(c, 'SELECT q.id,q.title,v.definition FROM questionnaires q JOIN questionnaire_versions v ON v.questionnaire_id=q.id AND v.version=q.version WHERE q.active=1 ORDER BY q.title')).map(q => ({ ...q, def: JSON.parse(q.definition) as Definition }));
+  const scoreOpts = qs.flatMap(q => q.def.scores.map(s => ({ v: `${q.id}|${s.name}`, label: `${q.title} – ${s.name}` })));
+  const ps = await all(c, "SELECT id,in_person,email_verified,university FROM participants WHERE status='active'");
+  const latest = new Map<number, Map<number, any>>();
+  for (const r of await all(c, 'SELECT r.participant_id p, r.questionnaire_id q, r.scores FROM responses r JOIN (SELECT MAX(id) m FROM responses GROUP BY participant_id, questionnaire_id) x ON r.id=x.m')) {
+    if (!latest.has(r.p)) latest.set(r.p, new Map());
+    latest.get(r.p)!.set(r.q, JSON.parse(r.scores));
+  }
+  // Everything except the university filter, so the map and the table can compare universities.
+  const passes = (p: any) => (!fInp || p.in_person) && (!fVer || p.email_verified) && conds.every(cd => { const v = latest.get(p.id)?.get(cd.qid)?.[cd.score]; return v !== null && v !== undefined && OPS[cd.op](v, cd.value); });
+  const base = ps.filter(passes), matched = base.filter(p => !fUni || p.university === fUni), pool = ps.filter(p => !fUni || p.university === fUni);
+  const perUni = UNIVERSITIES.map(u => ({ ...u, home: u.id === home, total: ps.filter(p => p.university === u.id).length, match: base.filter(p => p.university === u.id).length }));
+  const maxUni = Math.max(1, ...perUni.map(u => u.total));
+  const link = (extra: Record<string, string | null>, addCond?: [string, string, number][]) => { const u = new URLSearchParams(sp); for (const [k, v] of Object.entries(extra)) v === null ? u.delete(k) : u.set(k, v);
+    if (addCond) { u.delete('c_score'); u.delete('c_op'); u.delete('c_value'); for (const [a2, b2, c2] of addCond) { u.append('c_score', a2); u.append('c_op', b2); u.append('c_value', String(c2)); } } return '/admin?' + u.toString(); };
+
+  // Per questionnaire: how many of the matching people filled it, and how their main score is distributed.
+  const qCards = qs.map(q => {
+    const main = q.def.scores.find(s => s.name === 'totale') || q.def.scores[0];
+    const vals = matched.map(p => latest.get(p.id)?.get(q.id)).filter(Boolean).map(s => (main ? s[main.name] : null));
+    const nums = vals.filter(v => v !== null && v !== undefined) as number[];
+    let hist: any = '';
+    if (main && nums.length) {
+      const lo = Math.min(...nums), hi = Math.max(...nums), nb = Math.min(12, Math.max(1, Math.round(hi - lo) + 1)), w = (hi - lo) / nb || 1;
+      const bins = Array(nb).fill(0); for (const v of nums) bins[Math.min(nb - 1, Math.floor((v - lo) / w))]++;
+      const top = Math.max(...bins);
+      hist = html`<div class="hist" role="img" aria-label="Distribuzione del punteggio ${main.name}">${bins.map((n, i) => html`<div title="${Math.round(lo + i * w)}–${Math.round(lo + (i + 1) * w)}: ${n} persone"><i style="height:${Math.round((100 * n) / top)}%"></i></div>`)}</div>
+        <div class="histaxis"><span>${lo}</span><span>${main.name}</span><span>${hi}</span></div>`;
+    }
+    const bands = (q.def.bands || []).filter(bd => bd.score === main?.name);
+    return html`<div class="card"><h3>${q.title}</h3><p><b>${vals.length}</b> <span class="mute">su ${matched.length} lo hanno compilato</span></p>${hist}
+      ${bands.length ? html`<div class="bands">${bands.map(bd => { const n = nums.filter(v => v >= bd.min && v <= bd.max).length; return html`<a href="${link({}, [[`${q.id}|${main!.name}`, '>=', bd.min], [`${q.id}|${main!.name}`, '<=', bd.max]])}" title="Filtra su questa fascia">
+        <span>${bd.label} <small class="mute">(${bd.min}–${bd.max})</small></span><b>${n}</b></a>`; })}</div>` : ''}</div>`;
+  });
+
+  const s = await one(c, `SELECT (SELECT COUNT(*) FROM mail_jobs WHERE status IN ('pending','leased')) mq, (SELECT COUNT(*) FROM mail_jobs WHERE status='failed') mf, (SELECT value FROM settings WHERE key='agent_last_seen') seen`);
   const age = s.seen ? now() - +s.seen : null;
   const up = await all(c, `SELECT b.participant_id, b.experiment_id, s.start, e.title, e.location FROM bookings b JOIN slots s ON s.id=b.slot_id JOIN experiments e ON e.id=b.experiment_id
-    WHERE b.status='booked' AND s.start>=? ORDER BY s.start LIMIT 15`, nowRome().slice(0, 10));
-  return ap(c, 'Riepilogo', html`<h1>Riepilogo</h1>
-  <div class="stats"><div class="stat"><b>${s.p}</b><span>iscritti (${s.v} con email confermata)</span></div><div class="stat"><b>${s.ip}</b><span>disponibili in presenza</span></div>
-    <div class="stat"><b>${s.r}</b><span>questionari compilati</span></div><div class="stat"><b>${s.eo}</b><span>esperimenti aperti</span></div></div>
+    WHERE b.status='booked' AND s.start>=? ORDER BY s.start LIMIT 10`, nowRome().slice(0, 10));
+  const condRows: any[] = [...conds, null, null, null].slice(0, Math.max(conds.length + 1, 2));
+  const filtered = fUni || fInp || fVer || conds.length;
+
+  return ap(c, 'Prospetto', html`<link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><h1>Prospetto degli iscritti</h1>
+  <div class="split"><form method="get" action="/admin" class="card"><h2>Chi stai cercando?</h2>
+      <label for="f_uni">Università</label><select id="f_uni" name="uni"><option value="">Tutta la rete Circle U.</option>${UNIVERSITIES.map(u => html`<option value="${u.id}" ${u.id === fUni ? 'selected' : ''}>${u.name}</option>`)}</select>
+      <label class="inline"><input type="checkbox" name="inp" value="1" ${fInp ? 'checked' : ''}> Disponibili in presenza</label>
+      <label class="inline"><input type="checkbox" name="ver" value="1" ${fVer ? 'checked' : ''}> Con email confermata (raggiungibili con un invito)</label>
+      <label>Soglie sui punteggi</label>
+      ${condRows.map(cd => html`<div class="condrow"><select name="c_score" aria-label="Punteggio"><option value="">${cd ? '— rimuovi —' : 'Aggiungi una soglia…'}</option>${scoreOpts.map(o => html`<option value="${o.v}" ${cd && `${cd.qid}|${cd.score}` === o.v ? 'selected' : ''}>${o.label}</option>`)}</select>
+        <select name="c_op" aria-label="Confronto">${Object.keys(OPS).map(o => html`<option ${cd?.op === o ? 'selected' : ''}>${o}</option>`)}</select><input type="number" step="any" name="c_value" aria-label="Valore" placeholder="valore" value="${cd?.value ?? ''}"></div>`)}
+      <p class="hint">Vale l'ultima compilazione di ogni questionario. Chi non ha compilato un questionario usato in una soglia non viene contato.</p>
+      <div class="actions"><button>Aggiorna</button>${filtered ? html`<a class="btn sec" href="/admin">Azzera i filtri</a>` : ''}</div></form>
+    <div><div class="card bignum"><b>${matched.length}</b><span>${filtered ? 'persone corrispondono ai filtri' : 'iscritti in totale'}</span><small>su ${pool.length} ${fUni ? 'iscritti a ' + uniName(fUni) : 'iscritti nella rete'}</small>
+        <div class="meter"><i style="width:${pool.length ? Math.round((100 * matched.length) / pool.length) : 0}%"></i></div>
+        <p class="hint">${matched.filter(p => p.in_person).length} disponibili in presenza · ${matched.filter(p => p.email_verified).length} con email confermata</p></div>
+      <div class="card"><h3>Per università</h3><table class="unitable">${perUni.map(u => html`<tr><td><a href="${link({ uni: u.id === fUni ? null : u.id })}" ${u.id === fUni ? raw('aria-current="true"') : ''}>${u.name}</a>${u.home ? html` <span class="tag">la tua</span>` : ''}</td>
+        <td class="barcell"><div class="unibar"><i style="width:${(100 * u.total) / maxUni}%"></i><b style="width:${(100 * u.match) / maxUni}%"></b></div></td><td class="num"><b>${u.match}</b>${filtered ? html`<span class="mute"> / ${u.total}</span>` : ''}</td></tr>`)}</table></div></div></div>
+  <h2>Mappa della rete Circle U.</h2><div class="card mapcard"><div id="map" data-points="${JSON.stringify(perUni.map(u => ({ name: u.name, lat: u.lat, lon: u.lon, total: u.total, match: u.match, home: u.home })))}"></div>
+    <p class="hint">Il numero su ogni sede indica quante persone corrispondono ai filtri. La tua sede è in arancione. Gli esperimenti in presenza restano locali; quelli online possono essere aperti a tutta la rete.</p></div>
+  <h2>Questionari ${filtered ? 'tra chi corrisponde ai filtri' : ''}</h2>
+  ${qCards.length ? html`<div class="grid">${qCards}</div>` : html`<div class="card"><p class="mute">Nessun questionario attivo.</p></div>`}
   <h2>Prossime sessioni</h2>
   ${up.length ? html`<div class="tablewrap"><table class="stack"><tr><th>Quando</th><th>Esperimento</th><th>Dove</th><th>Codice partecipante</th></tr>${await Promise.all(up.map(async b => html`<tr><td><b>${fmtSlot(b.start)}</b></td>
     <td><a href="/admin/experiments/${b.experiment_id}?tab=partecipanti">${b.title}</a></td><td data-l="Dove">${b.location}</td><td data-l="Codice"><span class="idcode sm">${await expId(c.env, b.experiment_id, b.participant_id)}</span></td></tr>`))}</table></div>`
-    : html`<div class="card"><p class="mute">Nessuna sessione prenotata.</p><a class="btn" href="/admin/experiments/new">Nuovo esperimento</a></div>`}
+    : html`<div class="card"><p class="mute">Nessuna sessione prenotata.</p></div>`}
+  <p class="hint">Tutte le sessioni nel tuo calendario: <a href="/cal/all/${await calToken(c.env, 'all')}.ics">indirizzo del calendario (.ics)</a></p>
   <h2>Invio email</h2>
   <div class="card"><p>${age === null ? html`<span class="tag closed">Agente mai collegato</span>` : age < 300 ? html`<span class="tag open">Agente collegato</span>` : html`<span class="tag warn">Agente non collegato da ${Math.round(age / 60)} min</span>`}
-    <b>${s.mq}</b> email in coda${s.mf ? html` · ${s.mf} non inviabili` : ''}</p><p class="mute">Le email restano in coda finché il server dell'Università non torna collegato.</p></div>`);
+    <b>${s.mq}</b> email in coda${s.mf ? html` · ${s.mf} non inviabili` : ''}</p><p class="mute">Le email restano in coda finché il server dell'Università non torna collegato.</p></div>
+  <script src="/vendor/leaflet/leaflet.js" defer></script><script src="/map.js" defer></script>`, { wide: true });
 });
 app.get('/settings', async c => {
   const s = await one(c, "SELECT value FROM settings WHERE key='privacy_text'");
@@ -66,9 +123,11 @@ const expForm = (e: any, action: string) => html`<form method="post" action="${a
   <div class="row"><div><label>Modalità</label><select name="mode"><option value="in_person" ${e.mode !== 'online' ? 'selected' : ''}>In presenza</option><option value="online" ${e.mode === 'online' ? 'selected' : ''}>Online</option></select></div>
   <div><label>Durata circa (minuti)</label><input type="number" name="duration_min" min="1" max="600" required value="${e.duration_min || 60}"></div>
   <div><label>Numero massimo di partecipanti</label><input type="number" name="max_participants" min="1" value="${e.max_participants ?? ''}" placeholder="vuoto = senza limite"></div></div>
-  <label>Luogo (in presenza)</label><input type="text" name="location" maxlength="300" value="${e.location || ''}">
+  <label>Luogo (in presenza)</label><input type="text" name="location" maxlength="300" value="${e.location || ''}" placeholder="es. Dipartimento di Ingegneria dell'Informazione, Largo Lazzarino 1, stanza B12">
+  <label>Link Google Maps (facoltativo)</label><input type="url" name="map_url" maxlength="500" value="${e.map_url || ''}" placeholder="https://maps.app.goo.gl/…"><p class="hint">Se lo lasci vuoto, i partecipanti trovano comunque un link che cerca l'indirizzo scritto sopra.</p>
   <label>Link (online) – <code>{ID}</code> viene sostituito dal codice del partecipante</label><input type="url" name="online_url" maxlength="500" value="${e.online_url || ''}">
   <label>Contatto dello sperimentatore (visibile ai partecipanti)</label><input type="text" name="contact" maxlength="200" value="${e.contact || ''}">
+  <label>Aperto a</label><select name="scope"><option value="local" ${e.scope !== 'network' ? 'selected' : ''}>Solo gli iscritti della mia università</option><option value="network" ${e.scope === 'network' ? 'selected' : ''}>Tutta la rete Circle U. (solo esperimenti online)</option></select>
   <label>Chi può vederlo</label><select name="audience"><option value="invited" ${e.audience !== 'open' ? 'selected' : ''}>Solo i partecipanti invitati</option><option value="open" ${e.audience === 'open' ? 'selected' : ''}>Tutti gli iscritti</option></select>
   <button>Salva</button></form>`;
 async function readExp(c: Ctx) {
@@ -76,7 +135,8 @@ async function readExp(c: Ctx) {
   const v: any = { title: String(f.title || '').trim().slice(0, 200), description: String(f.description || '').slice(0, 10000), mode: f.mode === 'online' ? 'online' : 'in_person',
     duration_min: Math.min(600, Math.max(1, parseInt(f.duration_min as string) || 60)), max_participants: f.max_participants ? Math.max(1, parseInt(f.max_participants as string)) : null,
     location: String(f.location || '').slice(0, 300), online_url: /^https?:\/\//.test(String(f.online_url || '')) ? String(f.online_url).slice(0, 500) : '',
-    contact: String(f.contact || '').slice(0, 200), audience: f.audience === 'open' ? 'open' : 'invited' };
+    contact: String(f.contact || '').slice(0, 200), audience: f.audience === 'open' ? 'open' : 'invited',
+    map_url: /^https:\/\//.test(String(f.map_url || '')) ? String(f.map_url).slice(0, 500) : '', scope: f.mode === 'online' && f.scope === 'network' ? 'network' : 'local' };
   const img = f.image as any;
   if (img && typeof img === 'object' && img.size > 0) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(img.type) || img.size > 1500000) return { error: 'Immagine non valida: serve JPG, PNG o WebP sotto 1,5 MB.' };
@@ -96,8 +156,8 @@ app.post('/experiments', async c => {
   const r = await readExp(c);
   if (r.error) return back(c, '/admin/experiments/new', 'err', r.error);
   const v = r.v;
-  const res = await run(c, 'INSERT INTO experiments(title,description,mode,duration_min,max_participants,location,online_url,contact,audience,image,image_type,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-    v.title, v.description, v.mode, v.duration_min, v.max_participants, v.location, v.online_url, v.contact, v.audience, v.image ?? null, v.image_type ?? null, now());
+  const res = await run(c, 'INSERT INTO experiments(title,description,mode,duration_min,max_participants,location,online_url,contact,audience,map_url,scope,university,image,image_type,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    v.title, v.description, v.mode, v.duration_min, v.max_participants, v.location, v.online_url, v.contact, v.audience, v.map_url, v.scope, homeUni(c.env), v.image ?? null, v.image_type ?? null, now());
   return back(c, `/admin/experiments/${res.meta.last_row_id}`, 'ok', 'Esperimento creato come bozza. Scegli criteri e orari, poi aprilo.');
 });
 
@@ -105,7 +165,8 @@ app.post('/experiments', async c => {
 async function matching(c: Ctx, e: any) {
   const m = await expMeta(c, e);
   const qids = [...new Set([...m.required, ...m.filter.conds.map(x => x.qid)])];
-  const ps = await all(c, "SELECT id,in_person,email_verified,notify FROM participants WHERE status='active'");
+  // Local experiments consider only the experiment's own university; network ones consider everybody.
+  const ps = await all(c, "SELECT id,in_person,email_verified,notify,university FROM participants WHERE status='active' AND (?1='network' OR university=?2)", e.scope, e.university);
   const latest = new Map<number, Map<number, any>>();
   if (qids.length) {
     const ph = qids.map(() => '?').join(',');
@@ -174,6 +235,10 @@ app.get('/experiments/:id', async c => {
     body = html`<form method="post" action="${base}/slots" class="card"><h2>Aggiungi disponibilità</h2><p class="hint">Indica quando sei disponibile: la fascia viene divisa in turni da ${e.duration_min} minuti.</p>
       <div class="row"><div><label for="sl_d">Giorno</label><input id="sl_d" type="date" name="date" required min="${t.slice(0, 10)}"></div><div><label for="sl_f">Dalle</label><input id="sl_f" type="time" name="from" required></div><div><label for="sl_t">Alle</label><input id="sl_t" type="time" name="to" required></div>
       <div><label for="sl_g">Pausa tra i turni (min)</label><input id="sl_g" type="number" name="gap" min="0" max="240" value="0"></div></div><button>Aggiungi turni</button></form>
+    <div class="card"><h2>Nel tuo calendario</h2><p class="hint">Le sessioni prenotate compaiono nel tuo calendario con il codice del partecipante, e si aggiornano da sole. In Google Calendar: <b>Altri calendari → Da URL</b> e incolla questo indirizzo.</p>
+      <input type="text" readonly value="${origin(c)}/cal/exp/${id}/${await calToken(c.env, 'exp:' + id)}.ics" data-select aria-label="Indirizzo del calendario">
+      <div class="actions" style="margin-top:.7rem"><a class="btn small sec" href="/cal/exp/${id}/${await calToken(c.env, 'exp:' + id)}.ics">Scarica il file .ics</a></div>
+      <p class="hint">Chi conosce questo indirizzo può leggere gli orari e i codici (mai nomi o email): non condividerlo.</p></div>
     ${days.length ? days.map(d => html`<p class="daygroup">${fmtDay(d)}</p><div class="tablewrap"><table>${slots.filter(s => s.start.startsWith(d)).map(s => html`<tr><td>${s.start.slice(11)} – ${s.end.slice(11)}</td>
       <td>${s.taken ? html`<span class="tag warn">Prenotato</span>` : s.start <= t ? html`<span class="tag">Passato</span>` : html`<span class="tag open">Libero</span>`}</td>
       <td style="text-align:right">${s.taken ? '' : html`<form method="post" action="/admin/slots/${s.id}/delete" data-confirm="Eliminare questo turno?"><button class="small danger">Elimina</button></form>`}</td></tr>`)}</table></div>`) : html`<p class="mute">Ancora nessun turno.</p>`}`;
@@ -189,15 +254,15 @@ app.get('/experiments/:id', async c => {
     <p class="hint">Il codice è diverso in ogni esperimento: il partecipante lo comunica all'arrivo, senza dire il nome. <a href="${base}/export.csv">Scarica i dati (CSV)</a></p>`;
   }
   return ap(c, e.title, html`<a class="backlink" href="/admin/experiments">← Esperimenti</a><h1>${e.title}</h1>
-  <ul class="facts"><li>${statusTag(e)}</li><li><b>${e.mode === 'online' ? 'Online' : 'In presenza'}</b></li><li>Durata: <b>${e.duration_min} min</b></li>${e.mode === 'in_person' && e.location ? html`<li>Dove: <b>${e.location}</b></li>` : ''}
-    <li>Visibile a: <b>${e.audience === 'open' ? 'tutti gli iscritti' : 'solo invitati'}</b></li></ul>
+  <ul class="facts"><li>${statusTag(e)}</li><li><b>${e.mode === 'online' ? 'Online' : 'In presenza'}</b></li><li>Durata: <b>${e.duration_min} min</b></li>${e.mode === 'in_person' && e.location ? html`<li>Dove: <b>${e.location}</b> · <a href="${mapsUrl(e)}" target="_blank" rel="noopener">mappa</a></li>` : ''}
+    <li>Aperto a: <b>${e.scope === 'network' ? 'rete Circle U.' : uniName(e.university)}</b>, ${e.audience === 'open' ? 'tutti gli iscritti' : 'solo invitati'}</li></ul>
   <nav class="tabs" aria-label="Sezioni">${TABS.map(t => html`<a href="${base}?tab=${t[0]}" ${t[0] === tab ? raw('aria-current="page"') : ''}>${t[1]}</a>`)}</nav>${body}`, { wide: true });
 });
 app.post('/experiments/:id', async c => {
   const id = +c.req.param('id'), r = await readExp(c);
   if (r.error) return back(c, `/admin/experiments/${id}?tab=dettagli`, 'err', r.error);
   const v = r.v;
-  await run(c, 'UPDATE experiments SET title=?,description=?,mode=?,duration_min=?,max_participants=?,location=?,online_url=?,contact=?,audience=? WHERE id=?', v.title, v.description, v.mode, v.duration_min, v.max_participants, v.location, v.online_url, v.contact, v.audience, id);
+  await run(c, 'UPDATE experiments SET title=?,description=?,mode=?,duration_min=?,max_participants=?,location=?,online_url=?,contact=?,audience=?,map_url=?,scope=? WHERE id=?', v.title, v.description, v.mode, v.duration_min, v.max_participants, v.location, v.online_url, v.contact, v.audience, v.map_url, v.scope, id);
   if (v.image) await run(c, 'UPDATE experiments SET image=?, image_type=? WHERE id=?', v.image, v.image_type, id);
   await syncCapacity(c, id);
   return back(c, `/admin/experiments/${id}?tab=dettagli`, 'ok', 'Salvato.');

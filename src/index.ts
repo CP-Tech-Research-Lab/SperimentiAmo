@@ -3,6 +3,7 @@ import type { Env } from './lib';
 import participant from './participant';
 import admin from './admin';
 import agent from './agent';
+import calendar from './calendar';
 import { html } from 'hono/html';
 import { page } from './ui';
 
@@ -17,7 +18,7 @@ app.use('*', async (c, next) => {
     if (!sameHost && site !== 'same-origin') return page(c as any, 'Richiesta non valida', html`<div class="card"><h1>Richiesta non valida</h1><p>Ricarica la pagina e riprova.</p></div>`, { status: 403 });
   }
   await next();
-  c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   c.header('Referrer-Policy', 'same-origin');
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Strict-Transport-Security', 'max-age=31536000');
@@ -27,6 +28,7 @@ app.onError((e, c) => { console.error(e.message); return page(c as any, 'Errore'
 app.notFound(c => page(c as any, 'Pagina non trovata', html`<div class="card"><h1>Pagina non trovata</h1><a class="btn" href="/">Torna all'inizio</a></div>`, { status: 404 }));
 
 app.route('/agent', agent);
+app.route('/cal', calendar);
 app.route('/admin', admin);
 app.route('/', participant);
 

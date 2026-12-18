@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS participants (
   email_verified INTEGER NOT NULL DEFAULT 0,
   notify INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'active', -- active | duplicate
+  university TEXT NOT NULL DEFAULT 'pisa',
+  demo INTEGER NOT NULL DEFAULT 0,       -- fictitious record created by scripts/demo-data.ts
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -42,6 +44,9 @@ CREATE TABLE IF NOT EXISTS experiments (
   status TEXT NOT NULL DEFAULT 'draft',        -- draft | open | closed
   closed_reason TEXT,                          -- auto | manual
   filter TEXT NOT NULL DEFAULT '{"conds":[]}',
+  university TEXT NOT NULL DEFAULT 'pisa',
+  scope TEXT NOT NULL DEFAULT 'local',         -- local | network (online experiments only)
+  map_url TEXT NOT NULL DEFAULT '', demo INTEGER NOT NULL DEFAULT 0,
   image BLOB, image_type TEXT, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS experiment_questionnaires (

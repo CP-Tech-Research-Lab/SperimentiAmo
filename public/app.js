@@ -10,6 +10,9 @@
     if (msg && !confirm(msg)) ev.preventDefault();
   }, true);
 
+  // Fields meant to be copied select themselves when clicked.
+  document.querySelectorAll('[data-select]').forEach(function (i) { i.addEventListener('focus', function () { i.select(); }); });
+
   // Questionnaires: progress bar, and a draft kept only in this browser tab until the answers are sent.
   var form = document.querySelector('form.qform');
   if (!form) return;

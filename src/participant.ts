@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { html } from 'hono/html';
 import { page, nl2br, questionnaireForm } from './ui';
 import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDay, fmtDate, normalizeCode, validCode, codeHash, validBlob, hashPassword, verifyPassword,
-  origin, rateLimit, ipLimit, formToken, formTokenOk, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity } from './lib';
+  origin, rateLimit, ipLimit, formToken, formTokenOk, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity, UNIVERSITIES, uniName, validUni, mapsUrl, icsFile, googleCalUrl, CalEvent } from './lib';
 import { readAnswers, computeScores, Definition } from './qparse';
 
 const app = new Hono<{ Bindings: Env; Variables: any }>();
@@ -44,7 +44,9 @@ const signupPage = async (c: Ctx, error?: string) => page(c, 'Iscrizione', html`
   <label>Email</label><input type="email" data-email required autocomplete="email">
   <p class="mute">L'indirizzo viene cifrato su questo dispositivo prima dell'invio. Lo useremo solo per avvisarti di nuovi esperimenti e per il recupero dell'accesso.</p>
   <input type="hidden" name="email_blob">
-  <label class="inline"><input type="checkbox" name="in_person" value="1"> Sono disponibile anche per esperimenti in presenza a Pisa</label>
+  <label for="su_uni">La tua università</label><select id="su_uni" name="university">${UNIVERSITIES.map(u => html`<option value="${u.id}">${u.name}</option>`)}</select>
+  <p class="hint">SperimentiAmo fa parte della rete Circle U.: vedrai gli esperimenti della tua università e quelli online aperti a tutta la rete.</p>
+  <label class="inline"><input type="checkbox" name="in_person" value="1"> Sono disponibile anche per esperimenti in presenza, nella sede della mia università</label>
   <h2>Consenso</h2>
   <label class="inline"><input type="checkbox" name="adult" value="1" required> Dichiaro di avere almeno 18 anni</label>
   <label class="inline"><input type="checkbox" name="consent" value="1" required> <span>Ho letto l'<a href="/privacy" target="_blank">informativa sul trattamento dei dati</a> e acconsento al trattamento dei miei dati, comprese le risposte ai questionari che possono riguardare la salute</span></label>
@@ -75,7 +77,7 @@ app.post('/signup', async c => {
     const cand = 100000000000 + (crypto.getRandomValues(new Uint32Array(2)).reduce((a, b) => a * 4294967296 + b, 0) % 900000000000);
     if (!(await one(c, 'SELECT 1 FROM participants WHERE id=?', cand))) pid = cand;
   }
-  await run(c, 'INSERT INTO participants(id,code_hash,pw_hash,email_blob,in_person,created_at) VALUES(?,?,?,?,?,?)', pid, ch, await hashPassword(pw), f.email_blob, f.in_person ? 1 : 0, now());
+  await run(c, 'INSERT INTO participants(id,code_hash,pw_hash,email_blob,in_person,university,created_at) VALUES(?,?,?,?,?,?,?)', pid, ch, await hashPassword(pw), f.email_blob, f.in_person ? 1 : 0, validUni(f.university), now());
   await enqueue(c, 'register', pid, { blob: f.email_blob, ...(await verifyMail(c, pid)) });
   await createSession(c, 'participant', pid);
   const done = '/home?ok=' + encodeURIComponent('Account creato. Ti abbiamo inviato un\'email per confermare l\'indirizzo: può arrivare con qualche ritardo.');
@@ -190,22 +192,27 @@ app.get('/home', async c => {
   <div class="card"><h2>Questionari</h2><p>Più ne compili, più esperimenti potremo proporti.</p><a class="btn sec" href="/questionnaires">Vai ai questionari</a></div>`);
 });
 
-const visibleExperiment = (c: Ctx, id: number, pid: number) => one(c, `SELECT e.* FROM experiments e WHERE e.id=? AND (
+/** The participant's own appointment, for their own calendar. */
+async function bookingEvent(c: Ctx, b: any, e: any): Promise<CalEvent> {
+  const s = await one(c, 'SELECT start, end FROM slots WHERE id=?', b.slot_id);
+  return { uid: 'b' + b.id, start: s.start, end: s.end, title: e.title, location: e.location, description: `Il tuo codice per questo esperimento: ${await expId(c.env, e.id, b.participant_id)}\n${origin(c)}/experiments/${e.id}` };
+}
+const visibleExperiment = (c: Ctx, id: number, p: any) => one(c, `SELECT e.* FROM experiments e WHERE e.id=? AND (
    EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?2 AND b.status!='cancelled')
-   OR (e.status='open' AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?2))))`, id, pid);
+   OR (e.status='open' AND (e.university=?3 OR e.scope='network') AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?2))))`, id, p.id, p.university);
 
 app.get('/experiments', async c => {
   const p = P(c), t = nowRome();
   const es = await all(c, `SELECT e.id,e.title,e.description,e.mode,e.duration_min,e.image_type,e.max_participants,
-      (SELECT COUNT(*) FROM bookings b WHERE b.experiment_id=e.id AND b.status!='cancelled') n,
+      e.university, e.scope, (SELECT COUNT(*) FROM bookings b WHERE b.experiment_id=e.id AND b.status!='cancelled') n,
       (SELECT MIN(s.start) FROM slots s WHERE s.experiment_id=e.id AND s.start>?2 AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.slot_id=s.id AND b.status!='cancelled')) next,
       EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') mine
-    FROM experiments e WHERE (e.status='open' AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?1)))
-      OR EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') ORDER BY mine, e.id DESC`, p.id, t);
+    FROM experiments e WHERE (e.status='open' AND (e.university=?3 OR e.scope='network') AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?1)))
+      OR EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') ORDER BY mine, e.id DESC`, p.id, t, p.university);
   return pp(c, 'Esperimenti', html`<h1>Esperimenti</h1>${es.length ? html`<div class="grid">${es.map(e => html`<div class="card expcard">
     ${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : html`<div class="cover ph" aria-hidden="true">${e.title.slice(0, 1).toUpperCase()}</div>`}
     <div class="body"><h3>${e.title}</h3>
-    <p>${e.mine ? html`<span class="tag open">Prenotato</span>` : ''}<span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">${e.duration_min} min</span></p>
+    <p>${e.mine ? html`<span class="tag open">Prenotato</span>` : ''}<span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">${e.duration_min} min</span>${e.university !== p.university ? html`<span class="tag warn">${uniName(e.university)}</span>` : ''}</p>
     <p class="mute">${e.description.slice(0, 110)}${e.description.length > 110 ? '…' : ''}</p>
     ${e.mine ? '' : html`<p class="hint">${e.mode === 'in_person' ? (e.next ? html`Prossimo orario libero: <b>${fmtSlot(e.next)}</b>` : 'Nessun orario libero al momento') : ''}${e.max_participants ? html`${e.mode === 'in_person' ? html`<br>` : ''}Posti rimasti: <b>${Math.max(0, e.max_participants - e.n)}</b>` : ''}</p>`}
     <a class="btn ${e.mine ? 'sec' : ''}" href="/experiments/${e.id}">${e.mine ? 'Vedi la prenotazione' : 'Dettagli'}</a></div></div>`)}</div>`
@@ -213,7 +220,7 @@ app.get('/experiments', async c => {
 });
 
 app.get('/experiments/:id', async c => {
-  const p = P(c), e = await visibleExperiment(c, +c.req.param('id'), p.id);
+  const p = P(c), e = await visibleExperiment(c, +c.req.param('id'), p);
   if (!e) return pp(c, 'Non trovato', html`<p>Esperimento non disponibile.</p>`, { status: 404 });
   const b = await one(c, "SELECT b.*, s.start FROM bookings b LEFT JOIN slots s ON s.id=b.slot_id WHERE b.experiment_id=? AND b.participant_id=? AND b.status!='cancelled'", e.id, p.id);
   const pid_e = await expId(c.env, e.id, p.id);
@@ -221,7 +228,8 @@ app.get('/experiments/:id', async c => {
   if (b) {
     const canCancel = b.status === 'booked' && (!b.start || b.start > nowRome());
     action = html`<div class="card"><h2>${b.status === 'done' ? 'Hai completato questo esperimento' : b.status === 'noshow' ? 'Risulti assente' : 'Sei prenotato/a'}</h2>
-      ${b.start ? html`<p><b>${fmtSlot(b.start)}</b></p>` : ''}
+      ${b.start ? html`<p><b>${fmtSlot(b.start)}</b></p>${b.status === 'booked' ? html`<div class="actions" style="margin-bottom:.8rem"><a class="btn small sec" href="${googleCalUrl(await bookingEvent(c, b, e))}" target="_blank" rel="noopener">Aggiungi a Google Calendar</a>
+        <a class="btn small sec" href="/bookings/${b.id}/event.ics">Scarica per altri calendari (.ics)</a></div>` : ''}` : ''}
       <p>Il tuo codice per questo esperimento: <span class="idcode">${pid_e}</span><br><span class="mute">${e.mode === 'online' ? 'Se ti viene chiesto, inseriscilo nell\'esperimento.' : 'Comunicalo allo sperimentatore quando arrivi: non serve dire il tuo nome.'}</span></p>
       ${e.mode === 'online' && e.online_url && b.status === 'booked' ? html`<a class="btn" href="${e.online_url.replaceAll('{ID}', pid_e)}" target="_blank" rel="noopener">Apri l'esperimento</a>` : ''}
       ${canCancel ? html`<form method="post" action="/bookings/${b.id}/cancel" data-confirm="Vuoi davvero annullare la prenotazione?"><button class="danger">Annulla la prenotazione</button></form>` : ''}</div>`;
@@ -241,13 +249,14 @@ app.get('/experiments/:id', async c => {
     }
   }
   return pp(c, e.title, html`<a class="backlink" href="/experiments">← Esperimenti</a><div class="card">${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : ''}<h1>${e.title}</h1>
-    <ul class="facts"><li><b>${e.mode === 'online' ? 'Online' : 'In presenza'}</b></li><li>Durata: <b>circa ${e.duration_min} min</b></li>${e.mode === 'in_person' && e.location ? html`<li>Dove: <b>${e.location}</b></li>` : ''}${e.contact ? html`<li>Contatto: <b>${e.contact}</b></li>` : ''}</ul>
+    <ul class="facts"><li><b>${e.mode === 'online' ? 'Online' : 'In presenza'}</b></li><li>Durata: <b>circa ${e.duration_min} min</b></li>${e.mode === 'in_person' && e.location ? html`<li>Dove: <b>${e.location}</b> · <a href="${mapsUrl(e)}" target="_blank" rel="noopener">Apri in Google Maps</a></li>` : ''}${e.contact ? html`<li>Contatto: <b>${e.contact}</b></li>` : ''}
+      <li>Proposto da: <b>${uniName(e.university)}</b>${e.scope === 'network' ? ' · aperto alla rete Circle U.' : ''}</li></ul>
     <p>${nl2br(e.description)}</p></div>${action}`);
 });
 
 app.post('/experiments/:id/book', async c => {
   const p = P(c), id = +c.req.param('id'), url = `/experiments/${id}`;
-  const e = await visibleExperiment(c, id, p.id);
+  const e = await visibleExperiment(c, id, p);
   if (!e || e.status !== 'open') return back(c, '/experiments', 'err', 'Questo esperimento non è più aperto.');
   const m = await expMeta(c, e);
   if (!evalFilter(m.filter, m.inPerson, p, await latestResponses(c, p.id), m.required).eligible) return c.redirect(url);
@@ -265,6 +274,12 @@ app.post('/experiments/:id/book', async c => {
   return back(c, url, 'ok', 'Prenotazione confermata.');
 });
 
+app.get('/bookings/:id/event.ics', async c => {
+  const b = await one(c, "SELECT * FROM bookings WHERE id=? AND participant_id=? AND status='booked' AND slot_id IS NOT NULL", +c.req.param('id'), P(c).id);
+  if (!b) return c.notFound();
+  const e = await one(c, 'SELECT * FROM experiments WHERE id=?', b.experiment_id);
+  return icsFile(e.title, [await bookingEvent(c, b, e)]);
+});
 app.post('/bookings/:id/cancel', async c => {
   const p = P(c);
   const b = await one(c, "SELECT b.*, s.start FROM bookings b LEFT JOIN slots s ON s.id=b.slot_id WHERE b.id=? AND b.participant_id=? AND b.status='booked'", +c.req.param('id'), p.id);
@@ -306,7 +321,8 @@ app.post('/questionnaires/:id', async c => {
 // ---------- profile ----------
 app.get('/profile', c => { const p = P(c); return pp(c, 'Profilo', html`<h1>Profilo</h1>
   <form method="post" action="/profile/prefs" class="card"><h2>Disponibilità</h2>
-    <label class="inline"><input type="checkbox" name="in_person" value="1" ${p.in_person ? 'checked' : ''}> Sono disponibile per esperimenti in presenza a Pisa</label>
+    <label for="pf_uni">La tua università</label><select id="pf_uni" name="university">${UNIVERSITIES.map(u => html`<option value="${u.id}" ${u.id === p.university ? 'selected' : ''}>${u.name}</option>`)}</select>
+    <label class="inline"><input type="checkbox" name="in_person" value="1" ${p.in_person ? 'checked' : ''}> Sono disponibile per esperimenti in presenza, nella sede della mia università</label>
     <label class="inline"><input type="checkbox" name="notify" value="1" ${p.notify ? 'checked' : ''}> Voglio ricevere via email gli inviti ai nuovi esperimenti</label><button>Salva</button></form>
   <form method="post" action="/profile/email" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}"><h2>Email</h2>
     <p class="mute">Per la tua privacy il sito non può mostrare il tuo indirizzo. Stato: ${p.email_verified ? 'confermato' : 'in attesa di conferma'}.</p>
@@ -323,7 +339,7 @@ app.post('/profile/resend', async c => {
   if (!p.email_verified && (await rateLimit(c, 'resend:' + p.id, 3, 3600))) await enqueue(c, 'mail', p.id, await verifyMail(c, p.id));
   return back(c, '/home', 'ok', 'Ti abbiamo inviato di nuovo il link di conferma.');
 });
-app.post('/profile/prefs', async c => { const f = await c.req.parseBody(); await run(c, 'UPDATE participants SET in_person=?, notify=? WHERE id=?', f.in_person ? 1 : 0, f.notify ? 1 : 0, P(c).id); return back(c, '/profile', 'ok', 'Preferenze salvate.'); });
+app.post('/profile/prefs', async c => { const f = await c.req.parseBody(); await run(c, 'UPDATE participants SET in_person=?, notify=?, university=? WHERE id=?', f.in_person ? 1 : 0, f.notify ? 1 : 0, validUni(f.university), P(c).id); return back(c, '/profile', 'ok', 'Preferenze salvate.'); });
 app.post('/profile/email', async c => {
   const f = await c.req.parseBody(), p = P(c);
   if (!validBlob(f.email_blob as string)) return back(c, '/profile', 'err', 'Non è stato possibile cifrare l\'email.');

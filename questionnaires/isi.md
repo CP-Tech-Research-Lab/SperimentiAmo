@@ -36,3 +36,8 @@ description: © C.M. Morin (1993)
 5. [misura] Quanto si sente preoccupato/stressato a causa del suo attuale problema di sonno?
 
 @score totale = sum(1a-5)
+
+@band totale 0-7 = Assenza d'insonnia clinicamente significativa
+@band totale 8-14 = Insonnia al di sotto della soglia clinica
+@band totale 15-21 = Insonnia clinica (media gravità)
+@band totale 22-28 = Insonnia clinica (grave)

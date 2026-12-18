@@ -3,7 +3,7 @@ import { getCookie } from 'hono/cookie';
 import type { Db } from './db';
 
 export type Env = { DB: Db; PEPPER: string; AGENT_TOKEN: string; ADMIN_PASSWORD: string; EMAIL_PUBLIC_KEY: string; PUBLIC_URL?: string;
-  IP?: string; SIGNUP_MAX_PER_HOUR?: string; SIGNUP_MIN_SECONDS?: string };
+  IP?: string; SIGNUP_MAX_PER_HOUR?: string; SIGNUP_MIN_SECONDS?: string; HOME_UNIVERSITY?: string };
 export type Ctx = Context<{ Bindings: Env; Variables: { pid?: number; admin?: boolean; participant?: any } }>;
 
 const enc = new TextEncoder();
@@ -170,3 +170,46 @@ export async function syncCapacity(c: Ctx, eid: number) {
   else if (e.status === 'closed' && e.closed_reason === 'auto' && n < e.max_participants) await run(c, "UPDATE experiments SET status='open', closed_reason=NULL WHERE id=?", eid);
 }
 export const csvCell = (v: any) => { const s = v === null || v === undefined ? '' : Array.isArray(v) ? v.join('|') : String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+
+// ---------- network of universities (Circle U.) ----------
+// In this version the network is simulated inside one site: every participant and experiment belongs to a university.
+export const UNIVERSITIES = [
+  { id: 'pisa', name: 'Università di Pisa', city: 'Pisa', lat: 43.716, lon: 10.399 },
+  { id: 'aarhus', name: 'Aarhus University', city: 'Aarhus', lat: 56.168, lon: 10.203 },
+  { id: 'berlin', name: 'Humboldt-Universität zu Berlin', city: 'Berlino', lat: 52.518, lon: 13.393 },
+  { id: 'london', name: "King's College London", city: 'Londra', lat: 51.511, lon: -0.116 },
+  { id: 'paris', name: 'Université Paris Cité', city: 'Parigi', lat: 48.851, lon: 2.34 },
+  { id: 'belgrade', name: 'University of Belgrade', city: 'Belgrado', lat: 44.818, lon: 20.457 },
+  { id: 'louvain', name: 'UCLouvain', city: 'Louvain-la-Neuve', lat: 50.668, lon: 4.612 },
+  { id: 'oslo', name: 'University of Oslo', city: 'Oslo', lat: 59.94, lon: 10.722 },
+  { id: 'vienna', name: 'University of Vienna', city: 'Vienna', lat: 48.213, lon: 16.36 },
+];
+export const uniName = (id: string) => UNIVERSITIES.find(u => u.id === id)?.name || id;
+export const validUni = (id: any) => (UNIVERSITIES.some(u => u.id === id) ? (id as string) : 'pisa');
+export const homeUni = (env: Env) => validUni(env.HOME_UNIVERSITY);
+
+/** Link that opens the place in Google Maps: the one typed by the experimenter, or a search for the written address. */
+export const mapsUrl = (e: { map_url?: string; location?: string }) => e.map_url || (e.location ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(e.location) : '');
+
+// ---------- calendar ----------
+/** Europe/Rome wall time "YYYY-MM-DDTHH:MM" → the same instant in UTC, as "YYYYMMDDTHHMMSSZ". */
+export function romeToUtc(s: string) {
+  const guess = Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), +s.slice(11, 13), +s.slice(14, 16));
+  const shown = new Date(guess).toLocaleString('sv-SE', { timeZone: 'Europe/Rome' });
+  const off = Date.UTC(+shown.slice(0, 4), +shown.slice(5, 7) - 1, +shown.slice(8, 10), +shown.slice(11, 13), +shown.slice(14, 16)) - guess;
+  return new Date(guess - off).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+}
+const icsText = (t: string) => String(t || '').replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\r?\n/g, '\\n');
+export type CalEvent = { uid: string; start: string; end: string; title: string; location?: string; description?: string };
+export function icsFile(name: string, events: CalEvent[]) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SperimentiAmo//IT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:' + icsText(name), 'X-WR-TIMEZONE:Europe/Rome'];
+  for (const e of events) lines.push('BEGIN:VEVENT', 'UID:' + e.uid + '@sperimentiamo', 'DTSTAMP:' + stamp, 'DTSTART:' + romeToUtc(e.start), 'DTEND:' + romeToUtc(e.end), 'SUMMARY:' + icsText(e.title),
+    ...(e.location ? ['LOCATION:' + icsText(e.location)] : []), ...(e.description ? ['DESCRIPTION:' + icsText(e.description)] : []), 'END:VEVENT');
+  lines.push('END:VCALENDAR');
+  return new Response(lines.join('\r\n') + '\r\n', { headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="sperimentiamo.ics"' } });
+}
+/** Secret part of a calendar address: whoever has the address can read that calendar, nobody else. */
+export const calToken = async (env: Env, what: string) => (await hmac(env.PEPPER, 'cal:' + what)).slice(0, 32);
+export const googleCalUrl = (e: CalEvent) => 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(e.title) + '&dates=' + romeToUtc(e.start) + '/' + romeToUtc(e.end) +
+  (e.location ? '&location=' + encodeURIComponent(e.location) : '') + (e.description ? '&details=' + encodeURIComponent(e.description) : '');

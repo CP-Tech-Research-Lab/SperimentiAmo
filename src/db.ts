@@ -12,6 +12,14 @@ export function openDb(file: string, schemaFile: string): Db {
   const d = new DatabaseSync(file);
   d.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;');
   d.exec(readFileSync(schemaFile, 'utf8'));
+  // Columns added after the first version: applied to databases created before them.
+  const MIGRATIONS: [string, string, string][] = [
+    ['participants', 'university', "TEXT NOT NULL DEFAULT 'pisa'"], ['participants', 'demo', 'INTEGER NOT NULL DEFAULT 0'],
+    ['experiments', 'university', "TEXT NOT NULL DEFAULT 'pisa'"], ['experiments', 'scope', "TEXT NOT NULL DEFAULT 'local'"],
+    ['experiments', 'map_url', "TEXT NOT NULL DEFAULT ''"], ['experiments', 'demo', 'INTEGER NOT NULL DEFAULT 0'],
+  ];
+  for (const [table, col, ddl] of MIGRATIONS)
+    if (!(d.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(col))) d.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
   const mk = (sql: string, args: any[] = []): Stmt => ({
     sql, args, bind: (...a) => mk(sql, fix(a)),
     first: async () => (d.prepare(sql).get(...args) as any) ?? null,

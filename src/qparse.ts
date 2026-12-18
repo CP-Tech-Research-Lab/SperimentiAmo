@@ -5,7 +5,8 @@ export type Item = { type: 'item'; id: string; kind: 'scale' | 'choice' | 'multi
 export type Block = Item | { type: 'section'; text: string };
 export type Score = { name: string; fn: 'sum' | 'mean' | 'builtin'; items: string[] };
 export type Definition = { slug: string; title: string; description: string; intro: string;
-  scales: Record<string, Option[]>; blocks: Block[]; scores: Score[]; scorer?: string };
+  scales: Record<string, Option[]>; blocks: Block[]; scores: Score[]; scorer?: string;
+  bands?: { score: string; min: number; max: number; label: string }[] };
 
 export class ParseError extends Error {}
 const fail = (n: number, msg: string): never => { throw new ParseError(`Riga ${n}: ${msg}`); };
@@ -45,12 +46,16 @@ export function parseQuestionnaire(src: string): Definition {
       started = true; curItem = null; curScale = null;
       rawScores.push({ n, name: m[1], fn: m[2] as any, spec: m[3] }); continue;
     }
+    if ((m = t.match(/^@band\s+(\w+)\s+(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)\s*=\s*(.+)$/))) {
+      started = true; curItem = null; curScale = null;
+      (def.bands = def.bands || []).push({ score: m[1], min: +m[2], max: +m[3], label: m[4].trim() }); continue;
+    }
     if ((m = t.match(/^@scorer\s+(\w+)$/))) {
       started = true; curItem = null; curScale = null;
       if (!SCORERS[m[1]]) fail(n, `calcolo "${m[1]}" sconosciuto (disponibili: ${Object.keys(SCORERS).join(', ')})`);
       def.scorer = m[1]; continue;
     }
-    if (t.startsWith('@')) fail(n, 'direttiva sconosciuta (ammesse: @scale, @section, @score, @scorer)');
+    if (t.startsWith('@')) fail(n, 'direttiva sconosciuta (ammesse: @scale, @section, @score, @scorer, @band)');
     if (curScale) {
       m = t.match(/^(-?\d+(?:\.\d+)?)\s*=\s*(.+)$/);
       if (!m) fail(n, 'opzione di scala non valida (atteso "valore = etichetta")');
@@ -108,6 +113,7 @@ export function parseQuestionnaire(src: string): Definition {
     for (const id of sc.needs) if (!ids.includes(id)) throw new ParseError(`Il calcolo "${def.scorer}" richiede l'item ${id}`);
     for (const name of sc.names) { if (def.scores.some(x => x.name === name)) throw new ParseError(`Punteggio "${name}" definito due volte`); def.scores.push({ name, fn: 'builtin', items: [] }); }
   }
+  for (const bd of def.bands || []) if (!def.scores.some(x => x.name === bd.score)) throw new ParseError(`La fascia "${bd.label}" usa un punteggio inesistente (${bd.score})`);
   return def;
 }
 

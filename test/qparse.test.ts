@@ -73,3 +73,10 @@ test('LSAS and ISI totals', () => {
   const s = parseQuestionnaire(readFileSync('questionnaires/isi.md', 'utf8'));
   assert.deepEqual(s.scores[0].items, ['1a', '1b', '1c', '2', '3', '4', '5']);
 });
+
+test('score bands are parsed and must refer to an existing score', () => {
+  const src = '---\nslug: b\ntitle: B\n---\n@scale s\n0 = no\n1 = si\n\n1. [s] Uno\n\n@score totale = sum(1)\n';
+  const d = parseQuestionnaire(src + '@band totale 0-0 = Basso\n@band totale 1-1 = Alto\n');
+  assert.deepEqual(d.bands, [{ score: 'totale', min: 0, max: 0, label: 'Basso' }, { score: 'totale', min: 1, max: 1, label: 'Alto' }]);
+  assert.throws(() => parseQuestionnaire(src + '@band altro 0-1 = X\n'));
+});

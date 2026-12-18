@@ -16,7 +16,7 @@ for (const k of ['PEPPER', 'AGENT_TOKEN', 'ADMIN_PASSWORD', 'EMAIL_PUBLIC_KEY'])
 
 const db = openDb(join(DATA, 'sperimentiamo.db'), join(import.meta.dirname, '..', 'schema.sql'));
 const env = { DB: db, PEPPER: cfg.PEPPER, AGENT_TOKEN: cfg.AGENT_TOKEN, ADMIN_PASSWORD: cfg.ADMIN_PASSWORD, EMAIL_PUBLIC_KEY: cfg.EMAIL_PUBLIC_KEY, PUBLIC_URL: cfg.PUBLIC_URL || '',
-  SIGNUP_MAX_PER_HOUR: cfg.SIGNUP_MAX_PER_HOUR, SIGNUP_MIN_SECONDS: cfg.SIGNUP_MIN_SECONDS };
+  SIGNUP_MAX_PER_HOUR: cfg.SIGNUP_MAX_PER_HOUR, SIGNUP_MIN_SECONDS: cfg.SIGNUP_MIN_SECONDS, HOME_UNIVERSITY: cfg.HOME_UNIVERSITY };
 
 const root = new Hono();
 root.use('/*', serveStatic({ root: './public' }));

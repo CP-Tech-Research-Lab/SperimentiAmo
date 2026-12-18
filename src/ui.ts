@@ -9,7 +9,7 @@ export function page(c: Ctx, title: string, body: any, opts: { area?: 'public' |
   const link = (href: string, label: string, exact = false) => html`<a href="${href}" ${(exact ? path === href : path.startsWith(href)) ? raw('aria-current="page"') : ''}>${label}</a>`;
   const nav = area === 'participant' ? html`${link('/home', 'Home')}${link('/experiments', 'Esperimenti')}${link('/questionnaires', 'Questionari')}${link('/profile', 'Profilo')}
       <form method="post" action="/logout"><button class="navbtn">Esci</button></form>`
-    : area === 'admin' ? html`${link('/admin', 'Riepilogo', true)}${link('/admin/experiments', 'Esperimenti')}${link('/admin/questionnaires', 'Questionari')}${link('/admin/broadcast', 'Email')}${link('/admin/settings', 'Impostazioni')}
+    : area === 'admin' ? html`${link('/admin', 'Prospetto', true)}${link('/admin/experiments', 'Esperimenti')}${link('/admin/questionnaires', 'Questionari')}${link('/admin/broadcast', 'Email')}${link('/admin/settings', 'Impostazioni')}
       <form method="post" action="/admin/logout"><button class="navbtn">Esci</button></form>`
     : html`${link('/login', 'Accedi')}<a class="navcta" href="/signup">Iscriviti</a>`;
   const q = new URL(c.req.url).searchParams;
