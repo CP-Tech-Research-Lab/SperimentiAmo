@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { html } from 'hono/html';
 import { page, questionnaireForm } from './ui';
-import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDate, rateLimit, safeEqual, createSession, loadSession, destroySession, SIGN, origin,
+import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDate, rateLimit, ipLimit, safeEqual, createSession, loadSession, destroySession, SIGN, origin,
   expId, evalFilter, expMeta, syncCapacity, activeBookings, OPS, csvCell, Filter } from './lib';
 import { parseQuestionnaire, ParseError, itemsOf, Definition } from './qparse';
 
@@ -13,7 +13,7 @@ const loginForm = (c: Ctx, error?: string) => page(c, 'Admin', html`<h1>Accesso 
   <label>Password</label><input type="password" name="password" required autocomplete="current-password"><button>Accedi</button></form>`, { error });
 app.get('/login', c => loginForm(c));
 app.post('/login', async c => {
-  if (!(await rateLimit(c, 'admin'))) return loginForm(c, 'Troppi tentativi. Riprova tra 15 minuti.');
+  if (!(await ipLimit(c, 'admin', 10, 900)) || !(await rateLimit(c, 'admin', 30, 900))) return loginForm(c, 'Troppi tentativi. Riprova tra 15 minuti.');
   const f = await c.req.parseBody();
   if (!c.env.ADMIN_PASSWORD || !(await safeEqual(String(f.password || ''), c.env.ADMIN_PASSWORD))) return loginForm(c, 'Password non corretta.');
   await run(c, "DELETE FROM login_attempts WHERE key='admin'");

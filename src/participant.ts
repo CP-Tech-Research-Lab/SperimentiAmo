@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { html } from 'hono/html';
 import { page, nl2br, questionnaireForm } from './ui';
 import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDate, normalizeCode, validCode, codeHash, validBlob, hashPassword, verifyPassword,
-  origin, rateLimit, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity } from './lib';
+  origin, rateLimit, ipLimit, formToken, formTokenOk, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity } from './lib';
 import { readAnswers, computeScores, Definition } from './qparse';
 
 const app = new Hono<{ Bindings: Env; Variables: any }>();
@@ -22,8 +22,10 @@ app.get('/', async c => {
   <a class="btn" href="/signup">Iscriviti</a> <a class="btn sec" href="/login">Accedi</a></div>`);
 });
 
-const signupForm = (c: Ctx, error?: string) => page(c, 'Iscrizione', html`<h1>Iscrizione</h1>
+const signupForm = async (c: Ctx, error?: string) => page(c, 'Iscrizione', html`<h1>Iscrizione</h1>
 <form method="post" action="/signup" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}">
+  <input type="hidden" name="ft" value="${await formToken(c.env)}">
+  <div class="hp" aria-hidden="true"><label>Sito web</label><input type="text" name="website" tabindex="-1" autocomplete="off"></div>
   <h2>Il tuo codice personale</h2>${CODE_HELP}
   <label>Codice</label><input type="text" name="code" required minlength="6" maxlength="16" pattern="[A-Za-z0-9]{6,16}" autocomplete="username" placeholder="es. MB011950">
   <label>Password (almeno 10 caratteri)</label><input type="password" name="password" required minlength="10" autocomplete="new-password">
@@ -42,6 +44,9 @@ const signupForm = (c: Ctx, error?: string) => page(c, 'Iscrizione', html`<h1>Is
 app.get('/signup', c => signupForm(c));
 app.post('/signup', async c => {
   const f = await c.req.parseBody();
+  // Automated sign-ups: hidden field only a script fills, forms sent too fast, and a cap per network address.
+  if (f.website || !(await formTokenOk(c.env, f.ft as string))) return signupForm(c, 'Non è stato possibile completare l\'iscrizione. Attendi qualche secondo e riprova.');
+  if (!(await ipLimit(c, 'signup', 10, 3600))) return signupForm(c, 'Troppe iscrizioni da questa rete. Riprova tra un\'ora.');
   const code = normalizeCode(f.code as string), pw = String(f.password || '');
   if (!validCode(code)) return signupForm(c, 'Il codice deve avere da 6 a 16 lettere o numeri.');
   if (pw.length < 10 || pw.length > 200) return signupForm(c, 'La password deve avere almeno 10 caratteri.');
@@ -51,6 +56,8 @@ app.post('/signup', async c => {
   const ch = await codeHash(c.env, code);
   if (await one(c, 'SELECT 1 FROM participants WHERE code_hash=?', ch))
     return signupForm(c, 'Questo codice è già in uso. Se ti sei già iscritto/a, accedi o usa il recupero accesso. Altrimenti aggiungi una lettera alla fine del codice e annotalo.');
+  // Overall cap: stops a flood from many addresses, and stops the site being used to send confirmation emails to strangers in bulk.
+  if (!(await rateLimit(c, 'signup', +(c.env.SIGNUP_MAX_PER_HOUR || 60), 3600))) return signupForm(c, 'In questo momento ci sono troppe iscrizioni. Riprova tra un\'ora.');
   let pid = 0;
   for (let i = 0; i < 5 && !pid; i++) {
     const cand = 100000000000 + (crypto.getRandomValues(new Uint32Array(2)).reduce((a, b) => a * 4294967296 + b, 0) % 900000000000);
@@ -70,7 +77,7 @@ app.get('/login', c => loginForm(c));
 app.post('/login', async c => {
   const f = await c.req.parseBody();
   const ch = await codeHash(c.env, normalizeCode(f.code as string));
-  if (!(await rateLimit(c, 'p:' + ch))) return loginForm(c, 'Troppi tentativi. Riprova tra 15 minuti.');
+  if (!(await ipLimit(c, 'login', 30, 900)) || !(await rateLimit(c, 'p:' + ch))) return loginForm(c, 'Troppi tentativi. Riprova tra 15 minuti.');
   const p = await one(c, "SELECT * FROM participants WHERE code_hash=? AND status='active'", ch);
   if (!p || !(await verifyPassword(String(f.password || ''), p.pw_hash))) return loginForm(c, 'Codice o password non corretti.');
   await run(c, 'DELETE FROM login_attempts WHERE key=?', 'p:' + ch);
@@ -88,7 +95,7 @@ app.get('/forgot', c => page(c, 'Recupero accesso', html`<h1>Recupero accesso</h
 <script src="/crypto.js"></script>`));
 app.post('/forgot', async c => {
   const f = await c.req.parseBody();
-  if (await rateLimit(c, 'forgot', 60, 3600)) {
+  if ((await ipLimit(c, 'forgot', 5, 3600)) && (await rateLimit(c, 'forgot', 60, 3600))) {
     if (f.code) {
       const p = await one(c, "SELECT id FROM participants WHERE code_hash=? AND status='active'", await codeHash(c.env, normalizeCode(f.code as string)));
       if (p) await enqueue(c, 'mail', p.id, await resetMail(c, p.id));

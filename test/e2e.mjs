@@ -47,12 +47,15 @@ await A.post(`/admin/experiments/${eid}/status`, { status: 'open' });
 step('admin creates questionnaire, experiment, criteria, slots');
 
 // sign-up
-const signup = async (code, email, inPerson = '1') => { const c = client(); const r = await c.post('/signup', { code, password: 'password-lunga', password2: 'password-lunga', email_blob: await blob(email), in_person: inPerson, adult: '1', consent: '1' }); return { c, r }; };
+const ft = async c => (await c.get('/signup')).text.match(/name="ft" value="([^"]+)"/)[1];
+const signup = async (code, email, inPerson = '1') => { const c = client(); const r = await c.post('/signup', { ft: await ft(c), code, password: 'password-lunga', password2: 'password-lunga', email_blob: await blob(email), in_person: inPerson, adult: '1', consent: '1' }); return { c, r }; };
 const { c: P1, r: s1 } = await signup('MB011950', 'uno@example.org');
 assert.match(s1.loc, /^\/home/);
 const { c: P2 } = await signup('GR151960', 'due@example.org');
 assert.match((await signup('mb 01 1950', 'tre@example.org')).r.text, /già in uso/);
-assert.match((await client().post('/signup', { code: 'ZZ999999', password: 'password-lunga', password2: 'password-lunga', email_blob: 'uno@example.org', adult: '1', consent: '1' })).text, /cifrare/);
+{ const c = client(); assert.match((await c.post('/signup', { ft: await ft(c), website: 'x', code: 'BOT00001', password: 'password-lunga', password2: 'password-lunga', email_blob: await blob('bot@example.org'), adult: '1', consent: '1' })).text, /Non è stato possibile completare/);
+  assert.match((await c.post('/signup', { ft: '1.abc', code: 'BOT00001', password: 'password-lunga', password2: 'password-lunga', email_blob: await blob('bot@example.org'), adult: '1', consent: '1' })).text, /Non è stato possibile completare/); }
+assert.match((await client().post('/signup', { ft: await ft(client()), code: 'ZZ999999', password: 'password-lunga', password2: 'password-lunga', email_blob: 'uno@example.org', adult: '1', consent: '1' })).text, /cifrare/);
 assert.equal((await fetch(BASE + '/signup', { method: 'POST', body: new URLSearchParams({ code: 'x' }) })).status, 403);
 agent();
 let mails = outbox();
@@ -110,4 +113,13 @@ agent();
 assert.match((await A.get('/admin')).text, /<b>1<\/b> iscritti/);
 assert.equal(execFileSync('python3', ['-c', `import sqlite3;print(sqlite3.connect('${AGENT}/emails.db').execute('select group_concat(email) from emails').fetchone()[0])`], { encoding: 'utf8' }).trim(), 'due@example.org');
 step('recovery by encrypted email, duplicate email blocked, account deletion removes the address');
+// floods: per-address cap, then the address list can be rebuilt from the private key alone
+let blocked = 0;
+for (let i = 0; i < 9; i++) if (/Troppe iscrizioni/.test((await signup('FLOOD00' + i, `f${i}@example.org`)).r.text)) blocked++;
+assert.ok(blocked >= 3, 'per-address cap');
+agent(); clearOutbox();
+rmSync(AGENT + '/emails.db', { force: true }); rmSync(AGENT + '/emails.db-wal', { force: true }); rmSync(AGENT + '/emails.db-shm', { force: true });
+assert.match(execFileSync('python3', [AGENT + '/agent.py', '--rebuild'], { env: { ...process.env, AGENT_HOME: AGENT }, encoding: 'utf8' }), /rebuild done/);
+assert.ok(+execFileSync('python3', ['-c', `import sqlite3;print(sqlite3.connect('${AGENT}/emails.db').execute('select count(*) from emails').fetchone()[0])`], { encoding: 'utf8' }) >= 2);
+step('sign-up flood is capped; address list rebuilt from encrypted copies');
 console.log('ALL OK');

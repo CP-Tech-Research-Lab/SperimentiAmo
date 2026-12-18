@@ -26,3 +26,4 @@ table{width:100%;border-collapse:collapse;background:#fff}th,td{text-align:left;
 .idcode{font-family:ui-monospace,monospace;font-size:1.3rem;letter-spacing:.08em;background:#eef2f6;padding:.2rem .6rem;border-radius:6px}
 .slots{display:flex;flex-wrap:wrap;gap:.5rem}.slots label{border:1px solid var(--line);background:#fff;border-radius:8px;padding:.4rem .7rem;font-weight:400;margin:0;display:flex;gap:.4rem}
 details{margin:.6rem 0}summary{cursor:pointer;font-weight:600}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}

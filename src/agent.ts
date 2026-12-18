@@ -19,6 +19,9 @@ app.get('/jobs', async c => {
   return c.json({ jobs: jobs.map(j => ({ id: j.id, kind: j.kind, pid: j.participant_id, ...JSON.parse(j.payload) })) });
 });
 
+/** Encrypted addresses, so the agent can rebuild its address list if it is ever lost. Useless without the private key. */
+app.get('/blobs', async c => c.json({ rows: await all(c as Ctx, "SELECT id pid, email_blob blob FROM participants WHERE status='active' AND id>? ORDER BY id LIMIT 500", +(c.req.query('after') || 0)) }));
+
 /** A recovery request arrives as an encrypted email only; the agent tells us which participant it belongs to. */
 app.post('/recover', async c => {
   const { job_id, pid } = await c.req.json();

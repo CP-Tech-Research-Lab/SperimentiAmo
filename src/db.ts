@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 export type Stmt = { sql: string; args: any[]; bind: (...a: any[]) => Stmt; first: <T = any>() => Promise<T | null>;
   all: <T = any>() => Promise<{ results: T[] }>; run: () => Promise<{ meta: { last_row_id: number; changes: number } }> };
-export type Db = { prepare: (sql: string) => Stmt; batch: (stmts: Stmt[]) => Promise<void>; close: () => void };
+export type Db = { prepare: (sql: string) => Stmt; batch: (stmts: Stmt[]) => Promise<void>; backupTo: (file: string) => void; close: () => void };
 
 const fix = (a: any[]) => a.map(v => (v instanceof ArrayBuffer ? new Uint8Array(v) : v === undefined ? null : typeof v === 'boolean' ? +v : v));
 
@@ -22,6 +22,8 @@ export function openDb(file: string, schemaFile: string): Db {
     prepare: sql => mk(sql),
     /** All statements succeed together or none is applied. */
     batch: async stmts => { d.exec('BEGIN IMMEDIATE'); try { for (const s of stmts) d.prepare(s.sql).run(...s.args); d.exec('COMMIT'); } catch (e) { d.exec('ROLLBACK'); throw e; } },
+    /** Consistent copy of the whole database into a new file, safe while the app is running. */
+    backupTo: file => d.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`),
     close: () => d.close(),
   };
 }

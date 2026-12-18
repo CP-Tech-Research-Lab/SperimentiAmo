@@ -41,7 +41,23 @@ The agent starts in `MODE=dryrun`: emails are written to `~/sperimentiamo-agent/
 being sent. To send real email, fill the `SMTP_*` values in `~/sperimentiamo-agent/config.env`
 (see `agent/config.example.env`), set `MODE=smtp` and restart.
 
-**Back up `~/sperimentiamo-agent/private_key.pem` offline.** If it is lost, every address is lost.
+## Backups
+
+- **Database:** copied once a day to `~/sperimentiamo-data/backups/`, last 14 days kept. Set
+  `BACKUP_DIR` (and `BACKUP_KEEP`) in `secrets.env` to write them to another disk: copies on the same
+  disk do not protect against losing the machine. A deleted account stays in older copies until
+  they expire.
+- **Private key** (`~/sperimentiamo-agent/private_key.pem`): the one thing that cannot be recreated.
+  Keep an offline copy. It is never included in the database backups.
+- **Address list** (`~/sperimentiamo-agent/emails.db`): can be rebuilt from the web app's encrypted
+  copies with `python3 agent.py --rebuild`, as long as the private key exists.
+
+## Protection against automated sign-ups
+
+Hidden field that only scripts fill, refusal of forms sent in under 3 seconds, at most 10 sign-ups
+per hour per network address and 60 per hour overall (`SIGNUP_MAX_PER_HOUR`). Accounts that never
+confirm their email and are never used are deleted after 14 days. Network addresses are only held
+in memory, scrambled, and never written to disk.
 
 The web app is a Node program (Hono, SQLite built into Node 22.13+). For production put it on its
 own machine with a real hostname: replace `tls-cert.pem`/`tls-key.pem` with the real certificate, or

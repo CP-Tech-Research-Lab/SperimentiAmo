@@ -2,7 +2,8 @@ import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 import type { Db } from './db';
 
-export type Env = { DB: Db; PEPPER: string; AGENT_TOKEN: string; ADMIN_PASSWORD: string; EMAIL_PUBLIC_KEY: string; PUBLIC_URL?: string };
+export type Env = { DB: Db; PEPPER: string; AGENT_TOKEN: string; ADMIN_PASSWORD: string; EMAIL_PUBLIC_KEY: string; PUBLIC_URL?: string;
+  IP?: string; SIGNUP_MAX_PER_HOUR?: string; SIGNUP_MIN_SECONDS?: string };
 export type Ctx = Context<{ Bindings: Env; Variables: { pid?: number; admin?: boolean; participant?: any } }>;
 
 const enc = new TextEncoder();
@@ -65,6 +66,24 @@ export async function rateLimit(c: Ctx, key: string, max = 10, windowS = 900) {
   if (r.count >= max) return false;
   await run(c, 'UPDATE login_attempts SET count=count+1 WHERE key=?', key);
   return true;
+}
+
+// ---------- protection against automated sign-ups ----------
+// Visitor addresses are only kept in memory, mixed with a random value that changes at every restart; nothing is written to disk.
+const ipSalt = randomToken(16), ipHits = new Map<string, number[]>();
+export async function ipLimit(c: Ctx, bucket: string, max: number, windowS: number) {
+  const key = await sha256(`${ipSalt}:${bucket}:${c.env.IP || ''}`), t = now();
+  const recent = (ipHits.get(key) || []).filter(x => t - x < windowS);
+  if (recent.length >= max) { ipHits.set(key, recent); return false; }
+  recent.push(t); ipHits.set(key, recent);
+  if (ipHits.size > 50000) for (const [k, v] of ipHits) if (!v.some(x => t - x < 86400)) ipHits.delete(k);
+  return true;
+}
+/** Signed timestamp put in a form: lets us refuse forms sent faster than a person could fill them, or replayed hours later. */
+export async function formToken(env: Env) { const t = now(); return `${t}.${await hmac(env.PEPPER, 'form:' + t)}`; }
+export async function formTokenOk(env: Env, tok: string) {
+  const [t, sig] = String(tok || '').split('.'), age = now() - +t;
+  return !!sig && (await safeEqual(sig, await hmac(env.PEPPER, 'form:' + t))) && age >= +(env.SIGNUP_MIN_SECONDS ?? 3) && age < 7200;
 }
 
 export async function createSession(c: Ctx, kind: 'participant' | 'admin', pid: number | null) {

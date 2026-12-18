@@ -156,7 +156,26 @@ def cycle():
     return len(jobs)
 
 
+def rebuild():
+    """Recreate the address list from the encrypted copies held by the web app. Needs only the private key."""
+    after, n = 0, 0
+    while True:
+        rows = api("GET", f"/agent/blobs?after={after}")["rows"]
+        if not rows:
+            break
+        for r in rows:
+            after = r["pid"]
+            try:
+                db.execute("INSERT OR IGNORE INTO emails(pid,email,updated) VALUES(?,?,?)", (r["pid"], decrypt(r["blob"]), int(time.time())))
+                n += 1
+            except Exception:
+                pass
+    log(f"rebuild done: {n} addresses read, {db.execute('SELECT COUNT(*) FROM emails').fetchone()[0]} in the list")
+
+
 def main():
+    if "--rebuild" in sys.argv:
+        return rebuild()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     log(f"agent started, server={SERVER}, mode={MODE}, known addresses={db.execute('SELECT COUNT(*) FROM emails').fetchone()[0]}")
     once, delay, was_down = "--once" in sys.argv, POLL, False
