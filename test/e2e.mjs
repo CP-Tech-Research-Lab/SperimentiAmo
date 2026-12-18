@@ -1,9 +1,9 @@
-// End-to-end check against a local `wrangler dev`. Usage: node test/e2e.mjs <base-url> <agent-dir>
+// End-to-end check against a running test server (admin password: localadmin). Usage: node test/e2e.mjs <base-url> <agent-dir>
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 const [BASE, AGENT] = process.argv.slice(2);
-const PUB = readFileSync('.dev.vars', 'utf8').match(/EMAIL_PUBLIC_KEY=(.+)/)[1];
+const PUB = (await (await fetch(BASE + '/signup')).text()).match(/data-encrypt="([^"]+)"/)[1];
 const key = await crypto.subtle.importKey('spki', Buffer.from(PUB, 'base64'), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
 const blob = async e => Buffer.from(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, key, new TextEncoder().encode(e))).toString('base64');
 function client() {

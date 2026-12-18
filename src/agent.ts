@@ -26,8 +26,7 @@ app.post('/recover', async c => {
   const p = j && await one(c as Ctx, "SELECT id FROM participants WHERE id=? AND status='active'", pid);
   if (!p) return c.json({ error: 'not found' }, 404);
   const payload = JSON.parse(j.payload);
-  const fake = { ...c, env: c.env, req: { url: payload.origin + '/' } } as any as Ctx;
-  const m = await resetMail(fake, p.id);
+  const m = await resetMail({ env: { ...c.env, PUBLIC_URL: payload.origin } } as any as Ctx, p.id);
   await run(c as Ctx, 'UPDATE mail_jobs SET payload=? WHERE id=?', JSON.stringify({ ...payload, token_hash: m.token_hash }), job_id);
   return c.json({ subject: m.subject, body: m.body });
 });

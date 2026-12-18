@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { html } from 'hono/html';
 import { page, nl2br, questionnaireForm } from './ui';
 import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDate, normalizeCode, validCode, codeHash, validBlob, hashPassword, verifyPassword,
-  rateLimit, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity } from './lib';
+  origin, rateLimit, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity } from './lib';
 import { readAnswers, computeScores, Definition } from './qparse';
 
 const app = new Hono<{ Bindings: Env; Variables: any }>();
@@ -92,7 +92,7 @@ app.post('/forgot', async c => {
     if (f.code) {
       const p = await one(c, "SELECT id FROM participants WHERE code_hash=? AND status='active'", await codeHash(c.env, normalizeCode(f.code as string)));
       if (p) await enqueue(c, 'mail', p.id, await resetMail(c, p.id));
-    } else if (validBlob(f.email_blob as string)) await enqueue(c, 'recover', null, { blob: f.email_blob, origin: new URL(c.req.url).origin });
+    } else if (validBlob(f.email_blob as string)) await enqueue(c, 'recover', null, { blob: f.email_blob, origin: origin(c) });
   }
   return page(c, 'Recupero accesso', html`<div class="card"><h1>Controlla la tua email</h1><p>Se l'account esiste, riceverai un messaggio con un link per reimpostare l'accesso. L'invio può richiedere da qualche minuto a qualche ora.</p><a href="/login">Torna all'accesso</a></div>`);
 });
@@ -232,8 +232,8 @@ app.post('/experiments/:id/book', async c => {
   catch { return back(c, url, 'err', 'Questo orario è appena stato preso, oppure sei già prenotato/a. Scegline un altro.'); }
   await syncCapacity(c, id);
   await mail(c, p.id, 'SperimentiAmo – prenotazione confermata', slot
-    ? `Ciao,\n\nla tua prenotazione è confermata per il giorno ${fmtSlot(slot.start)}.\nTrovi luogo, dettagli e il tuo codice nella tua area: ${new URL(c.req.url).origin}/home\n\nSe non puoi venire, annulla la prenotazione dal sito.`
-    : `Ciao,\n\nla tua partecipazione è registrata. Trovi il link all'esperimento nella tua area: ${new URL(c.req.url).origin}/home`);
+    ? `Ciao,\n\nla tua prenotazione è confermata per il giorno ${fmtSlot(slot.start)}.\nTrovi luogo, dettagli e il tuo codice nella tua area: ${origin(c)}/home\n\nSe non puoi venire, annulla la prenotazione dal sito.`
+    : `Ciao,\n\nla tua partecipazione è registrata. Trovi il link all'esperimento nella tua area: ${origin(c)}/home`);
   return back(c, url, 'ok', 'Prenotazione confermata.');
 });
 

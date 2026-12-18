@@ -1,7 +1,8 @@
 import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
+import type { Db } from './db';
 
-export type Env = { DB: D1Database; ASSETS: Fetcher; PEPPER: string; AGENT_TOKEN: string; ADMIN_PASSWORD: string; EMAIL_PUBLIC_KEY: string };
+export type Env = { DB: Db; PEPPER: string; AGENT_TOKEN: string; ADMIN_PASSWORD: string; EMAIL_PUBLIC_KEY: string; PUBLIC_URL?: string };
 export type Ctx = Context<{ Bindings: Env; Variables: { pid?: number; admin?: boolean; participant?: any } }>;
 
 const enc = new TextEncoder();
@@ -89,7 +90,8 @@ export async function enqueue(c: Ctx, kind: string, pid: number | null, payload:
 }
 export const mail = (c: Ctx, pid: number, subject: string, body: string) => enqueue(c, 'mail', pid, { subject, body: body + SIGN });
 export const SIGN = '\n\n--\nSperimentiAmo – Università di Pisa\nRicevi questo messaggio perché sei iscritto/a a SperimentiAmo.';
-export const origin = (c: Ctx) => new URL(c.req.url).origin;
+/** Address used in email links. PUBLIC_URL overrides it when the app sits behind a proxy. */
+export const origin = (c: Ctx) => c.env.PUBLIC_URL || new URL(c.req.url).origin;
 
 export async function createToken(c: Ctx, kind: 'verify' | 'reset', pid: number) {
   const tok = randomToken();

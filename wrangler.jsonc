@@ -1,9 +1,0 @@
-{
-  "name": "sperimentiamo",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-11-01",
-  "assets": { "directory": "./public" },
-  "observability": { "enabled": false },
-  "d1_databases": [{ "binding": "DB", "database_name": "sperimentiamo", "database_id": "LOCAL" }],
-  "vars": { "EMAIL_PUBLIC_KEY": "" }
-}
