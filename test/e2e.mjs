@@ -70,7 +70,7 @@ assert.match((await P1.post(`/questionnaires/${qid}`, { q_1a: '9' })).text, /Con
 assert.match((await P1.post(`/questionnaires/${qid}`, answers(3))).loc, /ok=/);
 await P2.post(`/questionnaires/${qid}`, answers(0));
 assert.doesNotMatch((await P1.get('/experiments')).text, /Studio di prova/);
-assert.match((await A.get(`/admin/experiments/${eid}`)).text, /<b>1<\/b> rispettano/);
+assert.match((await A.get(`/admin/experiments/${eid}?tab=criteri`)).text, /<b>1<\/b><span>rispettano/);
 assert.match((await A.post(`/admin/experiments/${eid}/invite`, {})).loc, /1 inviti/);
 agent(); mails = outbox();
 assert.equal(mails.length, 1); assert.match(mails[0], /To: uno@example.org/); assert.doesNotMatch(mails[0], /Studio di prova/); clearOutbox();
@@ -84,7 +84,7 @@ const slot = r.text.match(/name="slot" value="(\d+)"/)[1];
 assert.match((await P1.post(`/experiments/${eid}/book`, { slot })).loc, /ok=/);
 r = await P1.get(`/experiments/${eid}`);
 const code = r.text.match(/class="idcode">([0-9A-F-]+)</)[1];
-r = await A.get(`/admin/experiments/${eid}`);
+r = await A.get(`/admin/experiments/${eid}?tab=partecipanti`);
 assert.match(r.text, /posti esauriti/); assert.ok(r.text.includes(code));
 const csv = (await A.get(`/admin/experiments/${eid}/export.csv`)).text;
 assert.ok(csv.includes(code) && csv.includes('isi_totale') && csv.split('\r\n')[1].includes(',21,'));
@@ -110,7 +110,7 @@ agent(); mails = outbox(); assert.equal(mails.length, 1); assert.match(mails[0],
 assert.equal((await P3.get('/home')).status, 302);
 assert.match((await P1b.post('/profile/delete', { current: 'nuova-password-1' })).loc, /Account eliminato/);
 agent();
-assert.match((await A.get('/admin')).text, /<b>1<\/b> iscritti/);
+assert.match((await A.get('/admin')).text, /<b>1<\/b><span>iscritti/);
 assert.equal(execFileSync('python3', ['-c', `import sqlite3;print(sqlite3.connect('${AGENT}/emails.db').execute('select group_concat(email) from emails').fetchone()[0])`], { encoding: 'utf8' }).trim(), 'due@example.org');
 step('recovery by encrypted email, duplicate email blocked, account deletion removes the address');
 // floods: per-address cap, then the address list can be rebuilt from the private key alone

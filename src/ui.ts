@@ -15,7 +15,7 @@ export function page(c: Ctx, title: string, body: any, opts: { area?: 'public' |
   const q = new URL(c.req.url).searchParams;
   const flash = opts.flash || q.get('ok'), error = opts.error || q.get('err');
   return c.html(html`<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title} · SperimentiAmo</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>
+<title>${title} · SperimentiAmo</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body>
 <header><a class="brand" href="${area === 'admin' ? '/admin' : area === 'participant' ? '/home' : '/'}">${LOGO}<span>Sperimenti<b>Amo</b></span>${area === 'admin' ? html`<small>admin</small>` : ''}</a><nav>${nav}</nav></header>
 <main class="${opts.wide ? 'wide' : ''}">${flash ? html`<p class="flash" role="status">${flash}</p>` : ''}${error ? html`<p class="flash err" role="alert">${error}</p>` : ''}${body}</main>
 <footer>SperimentiAmo · un progetto di ricerca dell'Università di Pisa</footer></body></html>`, (opts.status || 200) as any);

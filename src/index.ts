@@ -3,6 +3,8 @@ import type { Env } from './lib';
 import participant from './participant';
 import admin from './admin';
 import agent from './agent';
+import { html } from 'hono/html';
+import { page } from './ui';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -11,8 +13,8 @@ app.use('*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && !c.req.path.startsWith('/agent/')) {
     const o = c.req.header('Origin') || '', site = c.req.header('Sec-Fetch-Site');
     let sameHost = false;
-    try { sameHost = o === c.env.PUBLIC_URL || new URL(o).host === new URL(c.req.url).host; } catch { /* missing or "null" origin */ }
-    if (!sameHost && site !== 'same-origin') return c.text('Richiesta non valida', 403);
+    try { sameHost = !!o && (o === c.env.PUBLIC_URL || new URL(o).host === new URL(c.req.url).host); } catch { /* missing or "null" origin */ }
+    if (!sameHost && site !== 'same-origin') return page(c as any, 'Richiesta non valida', html`<div class="card"><h1>Richiesta non valida</h1><p>Ricarica la pagina e riprova.</p></div>`, { status: 403 });
   }
   await next();
   c.header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -21,7 +23,8 @@ app.use('*', async (c, next) => {
   c.header('Strict-Transport-Security', 'max-age=31536000');
   if (!c.req.path.startsWith('/img/')) c.header('Cache-Control', 'no-store');
 });
-app.onError((e, c) => { console.error(e.message); return c.text('Si è verificato un errore. Riprova tra poco.', 500); });
+app.onError((e, c) => { console.error(e.message); return page(c as any, 'Errore', html`<div class="card"><h1>Qualcosa non ha funzionato</h1><p>Riprova tra poco. Se il problema continua, contatta chi gestisce il sito.</p><a class="btn" href="/">Torna all'inizio</a></div>`, { status: 500 }); });
+app.notFound(c => page(c as any, 'Pagina non trovata', html`<div class="card"><h1>Pagina non trovata</h1><a class="btn" href="/">Torna all'inizio</a></div>`, { status: 404 }));
 
 app.route('/agent', agent);
 app.route('/admin', admin);

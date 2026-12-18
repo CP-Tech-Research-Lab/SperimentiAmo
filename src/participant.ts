@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { html } from 'hono/html';
 import { page, nl2br, questionnaireForm } from './ui';
-import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDate, normalizeCode, validCode, codeHash, validBlob, hashPassword, verifyPassword,
+import { Ctx, Env, all, one, run, now, nowRome, fmtSlot, fmtDay, fmtDate, normalizeCode, validCode, codeHash, validBlob, hashPassword, verifyPassword,
   origin, rateLimit, ipLimit, formToken, formTokenOk, createSession, loadSession, destroySession, enqueue, mail, verifyMail, resetMail, sha256, expId, evalFilter, latestResponses, expMeta, syncCapacity } from './lib';
 import { readAnswers, computeScores, Definition } from './qparse';
 
@@ -16,18 +16,28 @@ const CODE_HELP = html`<p>Creiamo un codice che tu possa ricostruire in seguito:
 // ---------- public ----------
 app.get('/', async c => {
   if (await loadSession(c, 'participant')) return c.redirect('/home');
-  return page(c, 'Benvenuto', html`<div class="card"><h1>Partecipa alla ricerca dell'Università di Pisa</h1>
-  <p>SperimentiAmo è il registro dei volontari per gli esperimenti dell'Università di Pisa. Iscriviti, compila i questionari quando vuoi e ricevi un'email quando c'è un esperimento adatto a te, online o in presenza.</p>
-  <p>Ti chiediamo solo un indirizzo email, che viene cifrato sul tuo dispositivo: il sito non può leggerlo e i ricercatori non vedono mai chi sei.</p>
-  <a class="btn" href="/signup">Iscriviti</a> <a class="btn sec" href="/login">Accedi</a></div>`);
+  return page(c, 'Partecipa alla ricerca', html`<section class="hero"><h1>Partecipa alla ricerca dell'Università di Pisa</h1>
+    <p>SperimentiAmo è il registro dei volontari per gli esperimenti di psicologia e neuroscienze. Scegli tu a cosa partecipare, online o in presenza.</p>
+    <a class="btn" href="/signup">Iscriviti</a><a class="btn sec" href="/login">Ho già un account</a></section>
+  <h2>Come funziona</h2>
+  <div class="grid steps"><div class="card"><h3>Ti iscrivi</h3><p class="mute">Bastano un codice personale e un indirizzo email. Niente nome e cognome.</p></div>
+    <div class="card"><h3>Compili i questionari</h3><p class="mute">Quando vuoi, con i tuoi tempi. Servono a proporti gli studi adatti a te.</p></div>
+    <div class="card"><h3>Scegli gli esperimenti</h3><p class="mute">Ti avvisiamo via email quando c'è uno studio per te: prenoti l'orario che preferisci.</p></div></div>
+  <div class="card"><h2>La tua privacy</h2><ul class="checks">
+    <li>Il tuo indirizzo email viene cifrato sul tuo dispositivo: il sito non può leggerlo.</li>
+    <li>I ricercatori vedono solo un codice, diverso per ogni esperimento, e mai chi sei.</li>
+    <li>Puoi cancellare il tuo account e i tuoi dati in qualsiasi momento.</li></ul>
+    <p><a href="/privacy">Leggi l'informativa completa</a></p></div>`);
 });
 
-const signupForm = async (c: Ctx, error?: string) => page(c, 'Iscrizione', html`<h1>Iscrizione</h1>
-<form method="post" action="/signup" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}">
+
+const signupPage = async (c: Ctx, error?: string) => page(c, 'Iscrizione', html`<h1>Iscrizione</h1>
+<form method="post" action="/signup" class="card" data-encrypt="${c.env.EMAIL_PUBLIC_KEY}" data-ajax>
   <input type="hidden" name="ft" value="${await formToken(c.env)}">
   <div class="hp" aria-hidden="true"><label>Sito web</label><input type="text" name="website" tabindex="-1" autocomplete="off"></div>
   <h2>Il tuo codice personale</h2>${CODE_HELP}
-  <label>Codice</label><input type="text" name="code" required minlength="6" maxlength="16" pattern="[A-Za-z0-9]{6,16}" autocomplete="username" placeholder="es. MB011950">
+  <label for="su_code">Codice</label><input id="su_code" type="text" name="code" required minlength="6" maxlength="16" pattern="[A-Za-z0-9]{6,16}" autocomplete="username" autocapitalize="characters" placeholder="es. MB011950">
+  <p class="hint">Da 6 a 16 lettere o numeri, senza spazi.</p>
   <label>Password (almeno 10 caratteri)</label><input type="password" name="password" required minlength="10" autocomplete="new-password">
   <label>Ripeti la password</label><input type="password" name="password2" required minlength="10" autocomplete="new-password">
   <h2>Contatto</h2>
@@ -38,12 +48,14 @@ const signupForm = async (c: Ctx, error?: string) => page(c, 'Iscrizione', html`
   <h2>Consenso</h2>
   <label class="inline"><input type="checkbox" name="adult" value="1" required> Dichiaro di avere almeno 18 anni</label>
   <label class="inline"><input type="checkbox" name="consent" value="1" required> <span>Ho letto l'<a href="/privacy" target="_blank">informativa sul trattamento dei dati</a> e acconsento al trattamento dei miei dati, comprese le risposte ai questionari che possono riguardare la salute</span></label>
+  <p class="flash err formerror" role="alert"></p>
   <button>Crea account</button>
 </form><script src="/crypto.js"></script>`, { error });
 
-app.get('/signup', c => signupForm(c));
+app.get('/signup', c => signupPage(c));
 app.post('/signup', async c => {
-  const f = await c.req.parseBody();
+  const f = await c.req.parseBody(), ajax = c.req.header('X-Fetch') === '1';
+  const signupForm = (cc: Ctx, msg: string): any => (ajax ? cc.json({ error: msg }) : signupPage(cc, msg));
   // Automated sign-ups: hidden field only a script fills, forms sent too fast, and a cap per network address.
   if (f.website || !(await formTokenOk(c.env, f.ft as string))) return signupForm(c, 'Non è stato possibile completare l\'iscrizione. Attendi qualche secondo e riprova.');
   if (!(await ipLimit(c, 'signup', 10, 3600))) return signupForm(c, 'Troppe iscrizioni da questa rete. Riprova tra un\'ora.');
@@ -66,7 +78,8 @@ app.post('/signup', async c => {
   await run(c, 'INSERT INTO participants(id,code_hash,pw_hash,email_blob,in_person,created_at) VALUES(?,?,?,?,?,?)', pid, ch, await hashPassword(pw), f.email_blob, f.in_person ? 1 : 0, now());
   await enqueue(c, 'register', pid, { blob: f.email_blob, ...(await verifyMail(c, pid)) });
   await createSession(c, 'participant', pid);
-  return back(c, '/home', 'ok', 'Account creato. Ti abbiamo inviato un\'email per confermare l\'indirizzo: può arrivare con qualche ritardo.');
+  const done = '/home?ok=' + encodeURIComponent('Account creato. Ti abbiamo inviato un\'email per confermare l\'indirizzo: può arrivare con qualche ritardo.');
+  return ajax ? c.json({ redirect: done }) : c.redirect(done);
 });
 
 const loginForm = (c: Ctx, error?: string) => page(c, 'Accesso', html`<h1>Accedi</h1><form method="post" action="/login" class="card">
@@ -162,7 +175,7 @@ const pp = (c: Ctx, title: string, body: any, o: any = {}) => page(c, title, bod
 const bookingCard = async (c: Ctx, b: any) => html`<div class="card"><h3><a href="/experiments/${b.experiment_id}">${b.title}</a></h3>
   <p>${b.start ? html`<b>${fmtSlot(b.start)}</b> · ${b.location}` : html`<span class="tag">Online</span>`}
   ${b.status === 'done' ? html`<span class="tag open">Completato</span>` : b.status === 'noshow' ? html`<span class="tag closed">Assente</span>` : ''}</p>
-  <p class="mute">Il tuo codice per questo esperimento: <span class="idcode">${await expId(c.env, b.experiment_id, b.participant_id)}</span></p></div>`;
+  <p class="mute">Il tuo codice per questo esperimento: <span class="idcode sm">${await expId(c.env, b.experiment_id, b.participant_id)}</span></p></div>`;
 
 app.get('/home', async c => {
   const p = P(c);
@@ -170,10 +183,11 @@ app.get('/home', async c => {
     WHERE b.participant_id=? AND b.status!='cancelled' ORDER BY COALESCE(s.start,'9') , b.id`, p.id);
   const up = bs.filter(b => b.status === 'booked'), past = bs.filter(b => b.status !== 'booked');
   return pp(c, 'Home', html`<h1>La tua area</h1>
-  ${p.email_verified ? '' : html`<p class="flash err">Il tuo indirizzo email non è ancora confermato: apri il link che ti abbiamo inviato (può arrivare con qualche ritardo). Senza conferma non riceverai gli inviti.</p>`}
-  <h2>Esperimenti prenotati</h2>${up.length ? await Promise.all(up.map(b => bookingCard(c, b))) : html`<p class="mute">Nessuna prenotazione. <a href="/experiments">Guarda gli esperimenti disponibili</a>.</p>`}
+  ${p.email_verified ? '' : html`<div class="notice"><b>Conferma il tuo indirizzo email.</b> Ti abbiamo inviato un link: aprilo per ricevere gli inviti ai nuovi esperimenti. Può arrivare con qualche ritardo.
+    <form method="post" action="/profile/resend"><button class="small sec">Invia di nuovo il link</button></form></div>`}
+  <h2>Esperimenti prenotati</h2>${up.length ? await Promise.all(up.map(b => bookingCard(c, b))) : html`<div class="card"><p class="mute">Non hai prenotazioni.</p><a class="btn" href="/experiments">Guarda gli esperimenti disponibili</a></div>`}
   <h2>Esperimenti svolti</h2>${past.length ? await Promise.all(past.map(b => bookingCard(c, b))) : html`<p class="mute">Ancora nessuno.</p>`}
-  <h2>Questionari</h2><p><a href="/questionnaires">Compila o aggiorna i questionari</a>: più ne compili, più esperimenti potremo proporti.</p>`);
+  <div class="card"><h2>Questionari</h2><p>Più ne compili, più esperimenti potremo proporti.</p><a class="btn sec" href="/questionnaires">Vai ai questionari</a></div>`);
 });
 
 const visibleExperiment = (c: Ctx, id: number, pid: number) => one(c, `SELECT e.* FROM experiments e WHERE e.id=? AND (
@@ -181,15 +195,21 @@ const visibleExperiment = (c: Ctx, id: number, pid: number) => one(c, `SELECT e.
    OR (e.status='open' AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?2))))`, id, pid);
 
 app.get('/experiments', async c => {
-  const p = P(c);
-  const es = await all(c, `SELECT e.id,e.title,e.description,e.mode,e.duration_min,e.image_type FROM experiments e WHERE e.status='open'
-    AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?1))
-    AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status!='cancelled') ORDER BY e.id DESC`, p.id);
-  return pp(c, 'Esperimenti', html`<h1>Esperimenti disponibili</h1>${es.length ? html`<div class="grid">${es.map(e => html`<div class="card">
-    ${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : ''}<h3>${e.title}</h3>
-    <p><span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">${e.duration_min} min</span></p>
-    <p class="mute">${e.description.slice(0, 140)}${e.description.length > 140 ? '…' : ''}</p><a class="btn" href="/experiments/${e.id}">Dettagli</a></div>`)}</div>`
-    : html`<p class="mute">Al momento non ci sono esperimenti aperti. Ti avviseremo via email.</p>`}`);
+  const p = P(c), t = nowRome();
+  const es = await all(c, `SELECT e.id,e.title,e.description,e.mode,e.duration_min,e.image_type,e.max_participants,
+      (SELECT COUNT(*) FROM bookings b WHERE b.experiment_id=e.id AND b.status!='cancelled') n,
+      (SELECT MIN(s.start) FROM slots s WHERE s.experiment_id=e.id AND s.start>?2 AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.slot_id=s.id AND b.status!='cancelled')) next,
+      EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') mine
+    FROM experiments e WHERE (e.status='open' AND (e.audience='open' OR EXISTS(SELECT 1 FROM invitations i WHERE i.experiment_id=e.id AND i.participant_id=?1)))
+      OR EXISTS(SELECT 1 FROM bookings b WHERE b.experiment_id=e.id AND b.participant_id=?1 AND b.status='booked') ORDER BY mine, e.id DESC`, p.id, t);
+  return pp(c, 'Esperimenti', html`<h1>Esperimenti</h1>${es.length ? html`<div class="grid">${es.map(e => html`<div class="card expcard">
+    ${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : html`<div class="cover ph" aria-hidden="true">${e.title.slice(0, 1).toUpperCase()}</div>`}
+    <div class="body"><h3>${e.title}</h3>
+    <p>${e.mine ? html`<span class="tag open">Prenotato</span>` : ''}<span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">${e.duration_min} min</span></p>
+    <p class="mute">${e.description.slice(0, 110)}${e.description.length > 110 ? '…' : ''}</p>
+    ${e.mine ? '' : html`<p class="hint">${e.mode === 'in_person' ? (e.next ? html`Prossimo orario libero: <b>${fmtSlot(e.next)}</b>` : 'Nessun orario libero al momento') : ''}${e.max_participants ? html`${e.mode === 'in_person' ? html`<br>` : ''}Posti rimasti: <b>${Math.max(0, e.max_participants - e.n)}</b>` : ''}</p>`}
+    <a class="btn ${e.mine ? 'sec' : ''}" href="/experiments/${e.id}">${e.mine ? 'Vedi la prenotazione' : 'Dettagli'}</a></div></div>`)}</div>`
+    : html`<div class="card"><p>Al momento non ci sono esperimenti aperti.</p><p class="mute">Ti avviseremo via email quando ce ne sarà uno adatto a te. Nel frattempo puoi <a href="/questionnaires">compilare i questionari</a>.</p></div>`}`);
 });
 
 app.get('/experiments/:id', async c => {
@@ -201,10 +221,10 @@ app.get('/experiments/:id', async c => {
   if (b) {
     const canCancel = b.status === 'booked' && (!b.start || b.start > nowRome());
     action = html`<div class="card"><h2>${b.status === 'done' ? 'Hai completato questo esperimento' : b.status === 'noshow' ? 'Risulti assente' : 'Sei prenotato/a'}</h2>
-      ${b.start ? html`<p><b>${fmtSlot(b.start)}</b> · ${e.location}</p>` : ''}
+      ${b.start ? html`<p><b>${fmtSlot(b.start)}</b></p>` : ''}
       <p>Il tuo codice per questo esperimento: <span class="idcode">${pid_e}</span><br><span class="mute">${e.mode === 'online' ? 'Se ti viene chiesto, inseriscilo nell\'esperimento.' : 'Comunicalo allo sperimentatore quando arrivi: non serve dire il tuo nome.'}</span></p>
       ${e.mode === 'online' && e.online_url && b.status === 'booked' ? html`<a class="btn" href="${e.online_url.replaceAll('{ID}', pid_e)}" target="_blank" rel="noopener">Apri l'esperimento</a>` : ''}
-      ${canCancel ? html`<form method="post" action="/bookings/${b.id}/cancel"><button class="sec">Annulla la prenotazione</button></form>` : ''}</div>`;
+      ${canCancel ? html`<form method="post" action="/bookings/${b.id}/cancel" data-confirm="Vuoi davvero annullare la prenotazione?"><button class="danger">Annulla la prenotazione</button></form>` : ''}</div>`;
   } else {
     const m = await expMeta(c, e), ev = evalFilter(m.filter, m.inPerson, p, await latestResponses(c, p.id), m.required);
     if (ev.missing.length) {
@@ -215,13 +235,14 @@ app.get('/experiments/:id', async c => {
     else {
       const slots = await all(c, `SELECT s.* FROM slots s WHERE s.experiment_id=? AND s.start>? AND NOT EXISTS(SELECT 1 FROM bookings b WHERE b.slot_id=s.id AND b.status!='cancelled') ORDER BY s.start`, e.id, nowRome());
       action = html`<form method="post" action="/experiments/${e.id}/book" class="card"><h2>Scegli un orario</h2>
-        ${slots.length ? html`<div class="slots">${slots.map(s => html`<label><input type="radio" name="slot" value="${s.id}" required> ${fmtSlot(s.start)}</label>`)}</div><button>Prenota</button>`
-          : html`<p class="mute">Al momento non ci sono orari liberi. Riprova più avanti.</p>`}</form>`;
+        ${slots.length ? html`${[...new Set(slots.map(s => s.start.slice(0, 10)))].map(d => html`<p class="daygroup">${fmtDay(d)}</p><div class="pills" role="radiogroup">${slots.filter(s => s.start.startsWith(d)).map(s =>
+            html`<label class="pill"><input type="radio" name="slot" value="${s.id}" required><span>${s.start.slice(11)}</span></label>`)}</div>`)}<button>Prenota</button>`
+          : html`<p class="mute">Al momento non ci sono orari liberi. Lo sperimentatore potrebbe aggiungerne altri: riprova tra qualche giorno.</p>`}</form>`;
     }
   }
-  return pp(c, e.title, html`<div class="card">${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : ''}<h1>${e.title}</h1>
-    <p><span class="tag">${e.mode === 'online' ? 'Online' : 'In presenza'}</span><span class="tag">circa ${e.duration_min} min</span></p>
-    <p>${nl2br(e.description)}</p>${e.mode === 'in_person' && e.location ? html`<p><b>Dove:</b> ${e.location}</p>` : ''}${e.contact ? html`<p><b>Contatto:</b> ${e.contact}</p>` : ''}</div>${action}`);
+  return pp(c, e.title, html`<a class="backlink" href="/experiments">← Esperimenti</a><div class="card">${e.image_type ? html`<img class="cover" src="/img/exp/${e.id}" alt="">` : ''}<h1>${e.title}</h1>
+    <ul class="facts"><li><b>${e.mode === 'online' ? 'Online' : 'In presenza'}</b></li><li>Durata: <b>circa ${e.duration_min} min</b></li>${e.mode === 'in_person' && e.location ? html`<li>Dove: <b>${e.location}</b></li>` : ''}${e.contact ? html`<li>Contatto: <b>${e.contact}</b></li>` : ''}</ul>
+    <p>${nl2br(e.description)}</p></div>${action}`);
 });
 
 app.post('/experiments/:id/book', async c => {
@@ -260,7 +281,7 @@ app.get('/questionnaires', async c => {
   const qs = await all(c, `SELECT q.id,q.title,(SELECT MAX(created_at) FROM responses r WHERE r.questionnaire_id=q.id AND r.participant_id=?) last FROM questionnaires q WHERE q.active=1 ORDER BY q.title`, p.id);
   return pp(c, 'Questionari', html`<h1>Questionari</h1><p class="mute">Puoi compilarli quando vuoi e ricompilarli se qualcosa è cambiato. Le risposte sono associate a un numero casuale, non al tuo nome.</p>
   ${qs.length ? html`<div class="tablewrap"><table>${qs.map(q => html`<tr><td>${q.title}</td><td>${q.last ? html`<span class="tag open">Compilato il ${fmtDate(q.last)}</span>` : html`<span class="tag">Da compilare</span>`}</td>
-    <td><a href="/questionnaires/${q.id}">${q.last ? 'Ricompila' : 'Compila'}</a></td></tr>`)}</table></div>` : html`<p class="mute">Nessun questionario disponibile.</p>`}`);
+    <td style="text-align:right"><a class="btn small ${q.last ? 'sec' : ''}" href="/questionnaires/${q.id}">${q.last ? 'Ricompila' : 'Compila'}</a></td></tr>`)}</table></div>` : html`<p class="mute">Nessun questionario disponibile.</p>`}`);
 });
 const loadQ = async (c: Ctx, id: number) => {
   const q = await one(c, 'SELECT q.*, v.definition FROM questionnaires q JOIN questionnaire_versions v ON v.questionnaire_id=q.id AND v.version=q.version WHERE q.id=? AND q.active=1', id);
@@ -293,10 +314,15 @@ app.get('/profile', c => { const p = P(c); return pp(c, 'Profilo', html`<h1>Prof
   <form method="post" action="/profile/password" class="card"><h2>Password</h2>
     <label>Password attuale</label><input type="password" name="current" required autocomplete="current-password">
     <label>Nuova password (almeno 10 caratteri)</label><input type="password" name="password" required minlength="10" autocomplete="new-password"><button>Cambia password</button></form>
-  <form method="post" action="/profile/delete" class="card"><h2>Elimina account</h2>
+  <form method="post" action="/profile/delete" class="card" data-confirm="Vuoi davvero eliminare il tuo account e tutti i tuoi dati? Non si può annullare."><h2>Elimina account</h2>
     <p>Vengono eliminati definitivamente il tuo indirizzo email, le risposte ai questionari e le prenotazioni. I dati già consegnati ai ricercatori in forma pseudonimizzata non possono più essere ricondotti a te.</p>
     <label>Password, per conferma</label><input type="password" name="current" required autocomplete="current-password"><button class="danger">Elimina il mio account</button></form>
   <script src="/crypto.js"></script>`); });
+app.post('/profile/resend', async c => {
+  const p = P(c);
+  if (!p.email_verified && (await rateLimit(c, 'resend:' + p.id, 3, 3600))) await enqueue(c, 'mail', p.id, await verifyMail(c, p.id));
+  return back(c, '/home', 'ok', 'Ti abbiamo inviato di nuovo il link di conferma.');
+});
 app.post('/profile/prefs', async c => { const f = await c.req.parseBody(); await run(c, 'UPDATE participants SET in_person=?, notify=? WHERE id=?', f.in_person ? 1 : 0, f.notify ? 1 : 0, P(c).id); return back(c, '/profile', 'ok', 'Preferenze salvate.'); });
 app.post('/profile/email', async c => {
   const f = await c.req.parseBody(), p = P(c);

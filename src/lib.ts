@@ -13,7 +13,11 @@ const unhex = (s: string) => new Uint8Array(s.match(/../g)!.map(h => parseInt(h,
 export const now = () => Math.floor(Date.now() / 1000);
 /** Current wall time in Europe/Rome as YYYY-MM-DDTHH:MM (same format as slots). */
 export const nowRome = () => new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Rome' }).replace(' ', 'T').slice(0, 16);
-export const fmtSlot = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)} ore ${s.slice(11, 16)}`;
+const wd = (s: string, long = false) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10))).toLocaleDateString('it-IT', { weekday: long ? 'long' : 'short', timeZone: 'UTC' });
+/** "mar 22/12/2026, ore 09:00" */
+export const fmtSlot = (s: string) => `${wd(s)} ${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}, ore ${s.slice(11, 16)}`;
+/** "martedì 22/12/2026" */
+export const fmtDay = (s: string) => `${wd(s, true)} ${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
 export const fmtDate = (ts: number) => new Date(ts * 1000).toLocaleDateString('it-IT', { timeZone: 'Europe/Rome' });
 
 export async function sha256(s: string) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(s))); }
