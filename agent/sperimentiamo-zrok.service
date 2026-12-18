@@ -1,0 +1,17 @@
+[Unit]
+Description=SperimentiAmo – public tunnel (zrok)
+After=network-online.target sperimentiamo-web.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment=ZROK_API_ENDPOINT=https://api-v1.zrok.io
+ExecStart=/usr/local/bin/zrok share reserved sperimentiamo --headless --insecure
+Restart=always
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

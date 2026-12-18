@@ -21,7 +21,9 @@ const env = { DB: db, PEPPER: cfg.PEPPER, AGENT_TOKEN: cfg.AGENT_TOKEN, ADMIN_PA
 const root = new Hono();
 root.use('/*', serveStatic({ root: './public' }));
 // The visitor's address is used only for in-memory rate limits. Behind a reverse proxy set TRUST_PROXY=1.
-const ipOf = (c: any) => (cfg.TRUST_PROXY === '1' && c.req.header('x-forwarded-for')?.split(',')[0].trim()) || c.env?.incoming?.socket?.remoteAddress || '';
+// The forwarded address is believed only when the connection itself comes from this machine (a local proxy or tunnel).
+const ipOf = (c: any) => { const peer = c.env?.incoming?.socket?.remoteAddress || '';
+  return (cfg.TRUST_PROXY === '1' && /^(::1|(::ffff:)?127\.)/.test(peer) && c.req.header('x-forwarded-for')?.split(',')[0].trim()) || peer; };
 root.all('*', c => app.fetch(c.req.raw, { ...env, IP: ipOf(c) }));
 
 const port = +(cfg.PORT || 8443), hostname = cfg.HOST || '0.0.0.0';
