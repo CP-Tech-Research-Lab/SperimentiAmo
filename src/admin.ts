@@ -285,6 +285,7 @@ Istruzioni mostrate in cima al questionario.
 
 @score totale = sum(1-3, 5)
 @score media = mean(1, 2)`;
+// For the PSQI, "@scorer psqi" computes the seven components and the global score.
 app.get('/questionnaires', async c => {
   const qs = await all(c, 'SELECT q.*, (SELECT COUNT(*) FROM responses r WHERE r.questionnaire_id=q.id) n FROM questionnaires q ORDER BY q.title');
   return ap(c, 'Questionari', html`<h1>Questionari</h1>
@@ -312,7 +313,7 @@ app.get('/questionnaires/:id', async c => {
   const def = JSON.parse(q.definition) as Definition, base = `/admin/questionnaires/${q.id}`;
   return ap(c, q.title, html`<h1>${q.title}</h1>
   <div class="card"><p>${q.active ? html`<span class="tag open">Attivo</span>` : html`<span class="tag">Non attivo</span>`} Versione ${q.version} · slug <code>${q.slug}</code> · creato il ${fmtDate(q.created_at)}</p>
-    <p>Punteggi: ${def.scores.length ? def.scores.map(s => html`<span class="tag">${s.name} = ${s.fn}(${s.items.length} item)</span>`) : html`<span class="mute">nessuno</span>`}</p>
+    <p>Punteggi: ${def.scores.length ? def.scores.map(s => html`<span class="tag">${s.name}${s.fn === 'builtin' ? '' : ` = ${s.fn}(${s.items.length} item)`}</span>`) : html`<span class="mute">nessuno</span>`}</p>
     <form method="post" action="${base}/active"><button class="${q.active ? 'sec' : ''}">${q.active ? 'Disattiva' : 'Attiva (visibile ai partecipanti)'}</button></form></div>
   <h2>Anteprima</h2>${questionnaireForm(def, null)}
   <h2>Modifica</h2><form method="post" action="${base}" class="card"><p class="mute">Salvando si crea una nuova versione. Le risposte già date restano legate alla versione con cui sono state compilate.</p>

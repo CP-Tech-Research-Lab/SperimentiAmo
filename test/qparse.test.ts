@@ -57,3 +57,19 @@ test('bundled questionnaires parse', () => {
     assert.ok(d.blocks.length > 0, f);
   }
 });
+test('PSQI built-in scoring', () => {
+  const d = parseQuestionnaire(readFileSync('questionnaires/psqi.md', 'utf8'));
+  // bed 23:30, 45 min to fall asleep, up 07:00 (7.5 h in bed), 5.5 h asleep → efficiency 73%
+  const a: Record<string, any> = { '1': '23:30', '2': 45, '3': '07:00', '4': 5.5, '5a': '2', '5b': '3', '5c': '1', '5d': '0', '5e': '0', '5f': '1', '5g': '0', '5h': '2', '5i': '0', '6': '2', '7': '0', '8': '1', '9': '2', '10': '0' };
+  assert.deepEqual(computeScores(d, a), { totale: 2 + 2 + 2 + 2 + 1 + 0 + 2, c1_qualita: 2, c2_latenza: 2, c3_durata: 2, c4_efficienza: 2, c5_disturbi: 1, c6_farmaci: 0, c7_diurno: 2 });
+  const good = { ...a, '1': '23:00', '2': 10, '3': '07:00', '4': 8, '5a': '0', '5b': '0', '5c': '0', '5f': '0', '5h': '0', '6': '0', '8': '0', '9': '0' };
+  assert.equal(computeScores(d, good).totale, 0);
+  assert.equal(computeScores(d, { ...a, '4': undefined }).totale, null);
+});
+test('LSAS and ISI totals', () => {
+  const l = parseQuestionnaire(readFileSync('questionnaires/lsas.md', 'utf8')), la: any = {};
+  for (let i = 1; i <= 24; i++) { la[i + 'a'] = '3'; la[i + 'e'] = '1'; }
+  assert.deepEqual(computeScores(l, la), { totale: 96, paura: 72, evitamento: 24, prestazione: 52, sociale: 44 });
+  const s = parseQuestionnaire(readFileSync('questionnaires/isi.md', 'utf8'));
+  assert.deepEqual(s.scores[0].items, ['1a', '1b', '1c', '2', '3', '4', '5']);
+});

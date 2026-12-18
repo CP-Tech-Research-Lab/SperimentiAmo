@@ -62,8 +62,8 @@ clearOutbox();
 step('sign-up, email decrypted only by the agent, verification');
 
 // questionnaires and eligibility
-const answers = v => Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(i => ['q_' + i, String(v)]));
-assert.match((await P1.post(`/questionnaires/${qid}`, { q_1: '9' })).text, /Controlla le domande/);
+const answers = v => Object.fromEntries(['1a', '1b', '1c', 2, 3, 4, 5].map(i => ['q_' + i, String(v)]));
+assert.match((await P1.post(`/questionnaires/${qid}`, { q_1a: '9' })).text, /Controlla le domande/);
 assert.match((await P1.post(`/questionnaires/${qid}`, answers(3))).loc, /ok=/);
 await P2.post(`/questionnaires/${qid}`, answers(0));
 assert.doesNotMatch((await P1.get('/experiments')).text, /Studio di prova/);

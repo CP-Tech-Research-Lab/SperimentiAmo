@@ -3,9 +3,9 @@ export type Option = { v: string; label: string };
 export type Item = { type: 'item'; id: string; kind: 'scale' | 'choice' | 'multi' | 'number' | 'text' | 'time';
   scale?: string; options?: Option[]; min?: number; max?: number; reverse: boolean; optional: boolean; text: string };
 export type Block = Item | { type: 'section'; text: string };
-export type Score = { name: string; fn: 'sum' | 'mean'; items: string[] };
+export type Score = { name: string; fn: 'sum' | 'mean' | 'builtin'; items: string[] };
 export type Definition = { slug: string; title: string; description: string; intro: string;
-  scales: Record<string, Option[]>; blocks: Block[]; scores: Score[] };
+  scales: Record<string, Option[]>; blocks: Block[]; scores: Score[]; scorer?: string };
 
 export class ParseError extends Error {}
 const fail = (n: number, msg: string): never => { throw new ParseError(`Riga ${n}: ${msg}`); };
@@ -45,7 +45,12 @@ export function parseQuestionnaire(src: string): Definition {
       started = true; curItem = null; curScale = null;
       rawScores.push({ n, name: m[1], fn: m[2] as any, spec: m[3] }); continue;
     }
-    if (t.startsWith('@')) fail(n, 'direttiva sconosciuta (ammesse: @scale, @section, @score)');
+    if ((m = t.match(/^@scorer\s+(\w+)$/))) {
+      started = true; curItem = null; curScale = null;
+      if (!SCORERS[m[1]]) fail(n, `calcolo "${m[1]}" sconosciuto (disponibili: ${Object.keys(SCORERS).join(', ')})`);
+      def.scorer = m[1]; continue;
+    }
+    if (t.startsWith('@')) fail(n, 'direttiva sconosciuta (ammesse: @scale, @section, @score, @scorer)');
     if (curScale) {
       m = t.match(/^(-?\d+(?:\.\d+)?)\s*=\s*(.+)$/);
       if (!m) fail(n, 'opzione di scala non valida (atteso "valore = etichetta")');
@@ -98,8 +103,41 @@ export function parseQuestionnaire(src: string): Definition {
     }
     def.scores.push({ name: rs.name, fn: rs.fn, items: out });
   }
+  if (def.scorer) {
+    const sc = SCORERS[def.scorer];
+    for (const id of sc.needs) if (!ids.includes(id)) throw new ParseError(`Il calcolo "${def.scorer}" richiede l'item ${id}`);
+    for (const name of sc.names) { if (def.scores.some(x => x.name === name)) throw new ParseError(`Punteggio "${name}" definito due volte`); def.scores.push({ name, fn: 'builtin', items: [] }); }
+  }
   return def;
 }
+
+// ---------- built-in scoring for instruments that are not a plain sum ----------
+const band = (v: number, cuts: number[]) => cuts.filter(c => v >= c).length;   // band(4,[1,3,5]) = 2
+const mins = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+/** Pittsburgh Sleep Quality Index (Buysse et al., 1989): seven components 0-3, global score 0-21. */
+function psqi(a: Record<string, any>): Record<string, number | null> {
+  const n = (id: string) => (a[id] === undefined || a[id] === null ? null : Number(a[id]));
+  const names = ['c1_qualita', 'c2_latenza', 'c3_durata', 'c4_efficienza', 'c5_disturbi', 'c6_farmaci', 'c7_diurno'];
+  const c: (number | null)[] = Array(7).fill(null);
+  c[0] = n('6');
+  if (n('2') !== null && n('5a') !== null) c[1] = band(band(n('2')!, [16, 31, 61]) + n('5a')!, [1, 3, 5]);
+  if (n('4') !== null) c[2] = n('4')! >= 7 ? 0 : n('4')! >= 6 ? 1 : n('4')! >= 5 ? 2 : 3;
+  if (a['1'] && a['3'] && n('4') !== null) {
+    const inBed = ((mins(a['3']) - mins(a['1']) + 1440) % 1440) / 60;
+    if (inBed > 0) { const eff = (n('4')! / inBed) * 100; c[3] = eff >= 85 ? 0 : eff >= 75 ? 1 : eff >= 65 ? 2 : 3; }
+  }
+  const dist = ['5b', '5c', '5d', '5e', '5f', '5g', '5h', '5i'].map(n);
+  if (dist.every(v => v !== null)) c[4] = band((dist as number[]).reduce((x, y) => x + y, 0) + (n('5j') ?? 0), [1, 10, 19]);
+  c[5] = n('7');
+  if (n('8') !== null && n('9') !== null) c[6] = band(n('8')! + n('9')!, [1, 3, 5]);
+  const out: Record<string, number | null> = { totale: c.every(v => v !== null) ? (c as number[]).reduce((x, y) => x + y, 0) : null };
+  names.forEach((k, i) => (out[k] = c[i]));
+  return out;
+}
+const SCORERS: Record<string, { needs: string[]; names: string[]; fn: (a: Record<string, any>) => Record<string, number | null> }> = {
+  psqi: { needs: ['1', '2', '3', '4', '5a', '5b', '5c', '5d', '5e', '5f', '5g', '5h', '5i', '6', '7', '8', '9'],
+    names: ['totale', 'c1_qualita', 'c2_latenza', 'c3_durata', 'c4_efficienza', 'c5_disturbi', 'c6_farmaci', 'c7_diurno'], fn: psqi },
+};
 
 export const itemsOf = (def: Definition) => def.blocks.filter(b => b.type === 'item') as Item[];
 
@@ -124,7 +162,9 @@ export function readAnswers(def: Definition, get: (name: string) => string[]): {
 
 export function computeScores(def: Definition, answers: Record<string, any>): Record<string, number | null> {
   const items = itemsOf(def), out: Record<string, number | null> = {};
+  if (def.scorer && SCORERS[def.scorer]) Object.assign(out, SCORERS[def.scorer].fn(answers));
   for (const s of def.scores) {
+    if (s.fn === 'builtin') continue;
     let total = 0, ok = true;
     for (const id of s.items) {
       const it = items.find(x => x.id === id)!;
