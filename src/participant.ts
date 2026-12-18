@@ -37,7 +37,7 @@ const signupForm = async (c: Ctx, error?: string) => page(c, 'Iscrizione', html`
   <label class="inline"><input type="checkbox" name="in_person" value="1"> Sono disponibile anche per esperimenti in presenza a Pisa</label>
   <h2>Consenso</h2>
   <label class="inline"><input type="checkbox" name="adult" value="1" required> Dichiaro di avere almeno 18 anni</label>
-  <label class="inline"><input type="checkbox" name="consent" value="1" required> Ho letto l'<a href="/privacy" target="_blank">informativa sul trattamento dei dati</a> e acconsento al trattamento dei miei dati, comprese le risposte ai questionari che possono riguardare la salute</label>
+  <label class="inline"><input type="checkbox" name="consent" value="1" required> <span>Ho letto l'<a href="/privacy" target="_blank">informativa sul trattamento dei dati</a> e acconsento al trattamento dei miei dati, comprese le risposte ai questionari che possono riguardare la salute</span></label>
   <button>Crea account</button>
 </form><script src="/crypto.js"></script>`, { error });
 
