@@ -28,9 +28,14 @@ returns. Accounts work without waiting for the confirmation email.
     ~/sperimentiamo.sh logs
     ~/sperimentiamo.sh stop
 
-The first start creates the key pair, the secrets (`.dev.vars`) and the admin password
+The first start creates the key pair, the secrets, a self-signed certificate and the admin password
 (`~/sperimentiamo-admin-password.txt`), and installs two systemd user services that restart on
-failure and at boot. The web app is served with a self-signed certificate on port 8443.
+failure and at boot. The web app listens on port 8443.
+
+Everything that is not code lives outside this folder:
+
+- `~/sperimentiamo-data/`: database (`sperimentiamo.db`), `secrets.env`, TLS certificate
+- `~/sperimentiamo-agent/`: private key, address list (`emails.db`), `config.env`
 
 The agent starts in `MODE=dryrun`: emails are written to `~/sperimentiamo-agent/outbox/` instead of
 being sent. To send real email, fill the `SMTP_*` values in `~/sperimentiamo-agent/config.env`
@@ -38,8 +43,9 @@ being sent. To send real email, fill the `SMTP_*` values in `~/sperimentiamo-age
 
 **Back up `~/sperimentiamo-agent/private_key.pem` offline.** If it is lost, every address is lost.
 
-The web app is a Cloudflare Worker (Hono + D1) run locally with `wrangler dev`, so it can later be
-deployed to Cloudflare or kept on a University server without code changes.
+The web app is a Node program (Hono, SQLite built into Node 22.13+). For production put it on its
+own machine with a real hostname: replace `tls-cert.pem`/`tls-key.pem` with the real certificate, or
+delete them and set `PUBLIC_URL=https://...` in `secrets.env` to run it behind a reverse proxy.
 
 ## Questionnaire format
 
@@ -77,6 +83,9 @@ can be collected but not scored here.
 
 ## Tests
 
-    npm test                                       # questionnaire parser
-    npx wrangler dev --port 8799                   # then, in another shell:
-    node test/e2e.mjs http://127.0.0.1:8799 <dir with agent.py, private_key.pem, config.env>
+    npm test          # questionnaire parser
+    npm run typecheck
+
+End-to-end: start a server on a throwaway data folder (`SPERIMENTIAMO_DATA=<dir> npm start`, with
+`ADMIN_PASSWORD=localadmin` in its `secrets.env`), then
+`node test/e2e.mjs http://127.0.0.1:<port> <dir with agent.py, private_key.pem, config.env>`.

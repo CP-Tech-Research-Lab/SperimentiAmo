@@ -34,8 +34,8 @@ CFG = load_config()
 SERVER = CFG["SERVER_URL"].rstrip("/")
 MODE = CFG.get("MODE", "dryrun")  # smtp | dryrun
 POLL = int(CFG.get("POLL_SECONDS", "30"))
-# TLS_VERIFY=0 only for the single-machine mockup, where the web app uses a self-signed certificate
-TLS = ssl.create_default_context() if CFG.get("TLS_VERIFY", "1") != "0" else ssl._create_unverified_context()
+# TLS_CA_FILE: trust exactly this certificate (used while the web app has a self-signed one)
+TLS = ssl.create_default_context(cafile=CFG.get("TLS_CA_FILE") or None)
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DUPLICATE_BODY = (
     "Ciao,\n\nqualcuno ha provato a creare un nuovo account SperimentiAmo con questo indirizzo, "
